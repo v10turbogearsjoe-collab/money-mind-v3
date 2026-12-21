@@ -125,14 +125,23 @@ const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 // dashboard.js. Allowlist-sanitizes an untrusted book (cloud adopt,
 // localStorage, per-type switch) so malformed or hostile data is
 // quarantined instead of reaching the UI or being saved back.
-// Returns { book, dropped: { accounts, entries }, errors: [...] }.
+// Returns { book, dropped, errors: [...] } where dropped counts EVERY
+// lossy change, nothing is silently fixed:
+//   dropped.accounts / dropped.entries — records quarantined whole
+//   dropped.truncations — over-long text fields cut to their cap
+//   dropped.coercions   — values rewritten to canonical form (case /
+//                         whitespace fixes, numeric strings, number
+//                         codes/ids, derived statement, id renames,
+//                         numeric-key containers from Firebase)
+//   dropped.malformed   — containers/fields of the wrong type
+// Callers must warn with the SUM of all five (window.mmDroppedTotal).
 // Never throws, whatever garbage it is handed (null, primitives,
 // Firebase numeric-key objects instead of arrays, __proto__ keys).
-// Valid books pass through with identical values.
+// Valid books pass through with identical values and dropped all zero.
 // =====================================================================
 window.mmValidateBook = function (raw) {
     var errors = [];
-    var dropped = { accounts: 0, entries: 0 };
+    var dropped = { accounts: 0, entries: 0, truncations: 0, coercions: 0, malformed: 0 };
     var CATEGORIES = ['Assets', 'Liabilities', 'Equity', 'Revenue', 'Expenses'];
     var SUBCATEGORIES = {
         'Assets': ['Current Assets', 'Fixed Assets'],
@@ -145,39 +154,84 @@ window.mmValidateBook = function (raw) {
     var MAX_AMOUNT = 1e12;
     function err(msg) { if (errors.length < 100) errors.push(msg); }
     function isObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
-    // Arrays may come back from Firebase as numeric-key objects.
-    function toArr(v) {
+    // Arrays may come back from Firebase as numeric-key objects; that
+    // container rewrite is counted, as is any other wrong-type container.
+    function toArr(v, label) {
         if (Array.isArray(v)) return v;
         if (isObj(v)) {
             var keys = Object.keys(v);
             if (keys.length && keys.every(function (k) { return /^\d+$/.test(k); })) {
+                dropped.coercions++;
+                err(label + ': numeric-key object coerced to array');
                 keys.sort(function (a, b) { return Number(a) - Number(b); });
                 return keys.map(function (k) { return v[k]; });
             }
+            dropped.malformed++;
+            err(label + ': malformed container (object, not array)');
             return Object.values(v);
         }
         return null;
     }
-    function str(v, cap) {
-        return typeof v === 'string' ? v.slice(0, cap) : '';
+    // Text field: over-cap is a counted truncation, wrong type is
+    // counted malformed; missing/null is a plain default (no count).
+    function str(v, cap, label) {
+        if (typeof v === 'string') {
+            if (v.length > cap) {
+                dropped.truncations++;
+                err(label + ': truncated to ' + cap + ' chars');
+                return v.slice(0, cap);
+            }
+            return v;
+        }
+        if (v === undefined || v === null) return '';
+        dropped.malformed++;
+        err(label + ': not a string');
+        return '';
     }
     // Accept numbers and numeric strings (Firebase/form round-trips);
-    // reject booleans, null, objects, NaN and Infinity.
-    function num(v) {
+    // a numeric string is a counted coercion. Reject booleans, null,
+    // objects, NaN and Infinity.
+    function num(v, label) {
         if (typeof v === 'number') return Number.isFinite(v) ? v : null;
         if (typeof v === 'string' && v.trim() !== '') {
             var n = Number(v);
-            return Number.isFinite(n) ? n : null;
+            if (!Number.isFinite(n)) return null;
+            dropped.coercions++;
+            err(label + ': numeric string coerced to number');
+            return n;
         }
         return null;
     }
-    function canon(v, allowed) {
+    // Canonical enum value; case/whitespace rewrites are counted.
+    function canon(v, allowed, label) {
         if (typeof v !== 'string') return null;
         var t = v.trim();
         for (var i = 0; i < allowed.length; i++) {
-            if (allowed[i].toLowerCase() === t.toLowerCase()) return allowed[i];
+            if (allowed[i].toLowerCase() === t.toLowerCase()) {
+                if (v !== allowed[i]) {
+                    dropped.coercions++;
+                    err(label + ': "' + v + '" coerced to "' + allowed[i] + '"');
+                }
+                return allowed[i];
+            }
         }
         return null;
+    }
+    // Code/id fields: a number rewritten as a string is counted.
+    function codeStr(v, label) {
+        if (typeof v === 'number' && Number.isFinite(v)) {
+            dropped.coercions++;
+            err(label + ': numeric code coerced to string');
+            return String(v);
+        }
+        if (typeof v === 'string') {
+            if (v !== v.trim()) {
+                dropped.coercions++;
+                err(label + ': code whitespace trimmed');
+            }
+            return v.trim();
+        }
+        return '';
     }
     function validDate(s) {
         if (typeof s !== 'string') return false;
@@ -190,19 +244,34 @@ window.mmValidateBook = function (raw) {
     }
     try {
         if (!isObj(raw)) {
+            dropped.malformed++;
             err('book: not an object');
             return { book: { companyInfo: { name: '', tagline: '' }, accounts: [], entries: [] }, dropped: dropped, errors: errors };
         }
-        var ci = isObj(raw.companyInfo) ? raw.companyInfo : {};
+        var ci = raw.companyInfo;
+        if (ci !== undefined && ci !== null && !isObj(ci)) {
+            dropped.malformed++;
+            err('companyInfo: malformed container (not an object)');
+            ci = {};
+        }
+        if (!isObj(ci)) ci = {};
         var companyInfo = {
-            name: str(ci.name, 80),
-            tagline: str(ci.tagline, 160)
+            name: str(ci.name, 80, 'companyInfo.name'),
+            tagline: str(ci.tagline, 160, 'companyInfo.tagline')
         };
-        if (!companyInfo.name.trim()) companyInfo.name = '';
+        if (companyInfo.name && !companyInfo.name.trim()) {
+            dropped.coercions++;
+            err('companyInfo.name: whitespace-only coerced to empty');
+            companyInfo.name = '';
+        }
 
         // ---- Accounts (cap 500, dedupe codes keeping the first) ----
-        var rawAccounts = toArr(raw.accounts);
-        if (rawAccounts === null) { err('accounts: not an array'); rawAccounts = []; }
+        var rawAccounts = toArr(raw.accounts, 'accounts');
+        if (rawAccounts === null) {
+            dropped.malformed++;
+            err('accounts: not an array');
+            rawAccounts = [];
+        }
         if (rawAccounts.length > 500) {
             dropped.accounts += rawAccounts.length - 500;
             err('accounts: capped at 500');
@@ -213,30 +282,46 @@ window.mmValidateBook = function (raw) {
         rawAccounts.forEach(function (a, i) {
             function drop(why) { dropped.accounts++; err('account[' + i + ']: ' + why); }
             if (!isObj(a)) return drop('not an object');
-            var code = (typeof a.code === 'number' && Number.isFinite(a.code)) ? String(a.code)
-                : (typeof a.code === 'string' ? a.code.trim() : '');
+            var code = codeStr(a.code, 'account[' + i + '].code');
             if (!/^[A-Za-z0-9_-]{1,20}$/.test(code)) return drop('invalid code');
             if (seenCodes.has(code)) return drop('duplicate code ' + code);
-            var name = typeof a.name === 'string' ? a.name.trim().slice(0, 80) : '';
+            var rawName = typeof a.name === 'string' ? a.name : '';
+            var name = rawName.trim();
+            if (rawName && rawName !== name) {
+                dropped.coercions++;
+                err('account[' + i + '].name: whitespace trimmed');
+            }
+            if (name.length > 80) {
+                dropped.truncations++;
+                err('account[' + i + '].name: truncated to 80 chars');
+                name = name.slice(0, 80);
+            }
             if (!name) return drop('invalid name');
-            var category = canon(a.category, CATEGORIES);
+            var category = canon(a.category, CATEGORIES, 'account[' + i + '].category');
             if (!category) return drop('invalid category');
-            var normalBalance = canon(a.normalBalance, ['Debit', 'Credit']);
+            var normalBalance = canon(a.normalBalance, ['Debit', 'Credit'], 'account[' + i + '].normalBalance');
             if (!normalBalance) return drop('invalid normalBalance');
             var statement;
             if (a.statement === undefined || a.statement === null || a.statement === '') {
+                // Derived, never silent: counted so the caller warns.
+                dropped.coercions++;
+                err('account[' + i + '].statement: missing, derived from category');
                 statement = (category === 'Revenue' || category === 'Expenses') ? 'Income Statement' : 'Balance Sheet';
             } else {
-                statement = canon(a.statement, STATEMENTS);
+                statement = canon(a.statement, STATEMENTS, 'account[' + i + '].statement');
                 if (!statement) return drop('invalid statement');
             }
-            var subCategory = canon(a.subCategory, SUBCATEGORIES[category]) || SUBCATEGORIES[category][0];
+            // No silent subCategory fix-up: an unknown/missing value
+            // quarantines the account (its entries then drop as
+            // unknown-account) instead of guessing a bucket for it.
+            var subCategory = canon(a.subCategory, SUBCATEGORIES[category], 'account[' + i + '].subCategory');
+            if (!subCategory) return drop('invalid subCategory');
             var account = {
                 code: code, name: name, category: category,
                 subCategory: subCategory, normalBalance: normalBalance, statement: statement
             };
             if (a.openingBalance !== undefined && a.openingBalance !== null) {
-                var opening = num(a.openingBalance);
+                var opening = num(a.openingBalance, 'account[' + i + '].openingBalance');
                 if (opening === null || Math.abs(opening) > MAX_AMOUNT) return drop('invalid openingBalance');
                 account.openingBalance = opening;
             }
@@ -245,11 +330,15 @@ window.mmValidateBook = function (raw) {
         });
 
         // ---- Entries (cap 10000, unique ids, balanced, known accounts) ----
-        var rawEntries = toArr(raw.entries);
+        var rawEntries = toArr(raw.entries, 'entries');
         // Firebase cannot store []: an empty journal round-trips as
         // entriesEmpty:true with no entries child. That is valid, not dropped.
         if (rawEntries === null && raw.entriesEmpty === true) rawEntries = [];
-        if (rawEntries === null) { err('entries: not an array'); rawEntries = []; }
+        if (rawEntries === null) {
+            dropped.malformed++;
+            err('entries: not an array');
+            rawEntries = [];
+        }
         if (rawEntries.length > 10000) {
             dropped.entries += rawEntries.length - 10000;
             err('entries: capped at 10000');
@@ -261,43 +350,46 @@ window.mmValidateBook = function (raw) {
             function drop(why) { dropped.entries++; err('entry[' + i + ']: ' + why); }
             if (!isObj(en)) return drop('not an object');
             if (!validDate(en.date)) return drop('invalid date');
-            var rawLines = toArr(en.lines);
+            var rawLines = toArr(en.lines, 'entry[' + i + '].lines');
             if (!rawLines || rawLines.length < 2 || rawLines.length > 50) return drop('lines must be 2..50');
             var lines = [];
             var totalDebit = 0, totalCredit = 0;
             for (var j = 0; j < rawLines.length; j++) {
                 var l = rawLines[j];
                 if (!isObj(l)) return drop('line ' + j + ' not an object');
-                var accountCode = (typeof l.accountCode === 'number' && Number.isFinite(l.accountCode)) ? String(l.accountCode)
-                    : (typeof l.accountCode === 'string' ? l.accountCode.trim() : '');
+                var accountCode = codeStr(l.accountCode, 'entry[' + i + '].line[' + j + '].accountCode');
                 if (!seenCodes.has(accountCode)) return drop('unknown account ' + (accountCode || '(blank)'));
-                var debit = (l.debit === undefined || l.debit === null || l.debit === '') ? 0 : num(l.debit);
-                var credit = (l.credit === undefined || l.credit === null || l.credit === '') ? 0 : num(l.credit);
+                var debit = (l.debit === undefined || l.debit === null || l.debit === '') ? 0 : num(l.debit, 'entry[' + i + '].line[' + j + '].debit');
+                var credit = (l.credit === undefined || l.credit === null || l.credit === '') ? 0 : num(l.credit, 'entry[' + i + '].line[' + j + '].credit');
                 if (debit === null || credit === null) return drop('non-finite amount');
                 if (debit < 0 || credit < 0 || debit > MAX_AMOUNT || credit > MAX_AMOUNT) return drop('amount out of bounds');
                 totalDebit += debit;
                 totalCredit += credit;
-                lines.push({ accountCode: accountCode, debit: debit, credit: credit, note: str(l.note, 120) });
+                lines.push({ accountCode: accountCode, debit: debit, credit: credit, note: str(l.note, 120, 'entry[' + i + '].line[' + j + '].note') });
             }
             if (totalDebit <= 0 || Math.abs(totalDebit - totalCredit) >= 0.01 - 1e-9) {
                 return drop('unbalanced or zero entry');
             }
-            var id = (typeof en.id === 'number' && Number.isFinite(en.id)) ? String(en.id)
-                : (typeof en.id === 'string' ? en.id.trim() : '');
-            if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) id = 'JV-restored-' + (i + 1);
+            var id = codeStr(en.id, 'entry[' + i + '].id');
+            if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) {
+                dropped.coercions++;
+                err('entry[' + i + ']: invalid id renamed to JV-restored-' + (i + 1));
+                id = 'JV-restored-' + (i + 1);
+            }
             if (seenIds.has(id)) {
                 var suffix = 2, candidate;
                 do {
                     var tail = '-' + suffix++;
                     candidate = id.slice(0, 64 - tail.length) + tail;
                 } while (seenIds.has(candidate));
+                dropped.coercions++;
                 err('entry[' + i + ']: duplicate id ' + id + ' renamed to ' + candidate);
                 id = candidate;
             }
             seenIds.add(id);
             entries.push({
                 id: id, date: en.date,
-                description: str(en.description, 200),
+                description: str(en.description, 200, 'entry[' + i + '].description'),
                 lines: lines
             });
         });
@@ -307,9 +399,21 @@ window.mmValidateBook = function (raw) {
             dropped: dropped, errors: errors
         };
     } catch (e) {
+        dropped.malformed++;
         err('book: validation failed: ' + (e && e.message ? e.message : String(e)));
         return { book: { companyInfo: { name: '', tagline: '' }, accounts: [], entries: [] }, dropped: dropped, errors: errors };
     }
+};
+// Total lossy changes in a validator result — every warning toast /
+// log sums ALL of these, so truncations, coercions and malformed
+// containers are never quieter than outright drops.
+window.mmDroppedTotal = function (dropped) {
+    if (!dropped || typeof dropped !== 'object') return 0;
+    return ['accounts', 'entries', 'truncations', 'coercions', 'malformed']
+        .reduce(function (sum, k) {
+            var v = Number(dropped[k]);
+            return sum + (Number.isFinite(v) && v > 0 ? v : 0);
+        }, 0);
 };
 // Stored entry ids may carry a UUID suffix (JV-011-<uuid>); show
 // the short JV-### form, exactly like app.js.
@@ -329,6 +433,10 @@ function formatMoney(num) {
 function loadSystemData() {
     // HIGH5: parse everything first, validate, then adopt all at
     // once — a bad parse loads defaults, never half-adopted books.
+    // Empty-book guard (same as app.js): a validated book with ZERO
+    // accounts is never adopted over books already in memory; on a
+    // cold start the template chart is seeded instead, so an
+    // empty/invalid saved book cannot blank the dashboard.
     try {
         const savedBiz = localStorage.getItem(STORAGE_KEYS.BIZ_TYPE);
         const savedCompany = localStorage.getItem(STORAGE_KEYS.COMPANY);
@@ -347,22 +455,37 @@ function loadSystemData() {
             accounts: parsedAcc ?? tpl.accounts,
             entries: parsedEnt ?? tpl.entries
         });
-        if (validated.dropped.accounts + validated.dropped.entries > 0) {
+        if (window.mmDroppedTotal(validated.dropped) > 0) {
             console.warn('Money Mind: quarantined invalid saved records', validated);
         }
-        businessType = nextType;
-        companyInfo = validated.book.companyInfo.name
-            ? validated.book.companyInfo
-            : { name: tpl.companyName, tagline: validated.book.companyInfo.tagline || tpl.tagline };
-        accounts = validated.book.accounts;
-        entries = validated.book.entries;
+        if (validated.book.accounts.length === 0) {
+            console.warn('Money Mind: saved books were empty/invalid and were not adopted');
+            if (!(Array.isArray(accounts) && accounts.length > 0)) {
+                businessType = nextType;
+                companyInfo = validated.book.companyInfo.name
+                    ? validated.book.companyInfo
+                    : { name: tpl.companyName, tagline: validated.book.companyInfo.tagline || tpl.tagline };
+                accounts = JSON.parse(JSON.stringify(tpl.accounts));
+                entries = (parsedAcc === null && parsedEnt === null)
+                    ? JSON.parse(JSON.stringify(tpl.entries)) : [];
+            }
+        } else {
+            businessType = nextType;
+            companyInfo = validated.book.companyInfo.name
+                ? validated.book.companyInfo
+                : { name: tpl.companyName, tagline: validated.book.companyInfo.tagline || tpl.tagline };
+            accounts = validated.book.accounts;
+            entries = validated.book.entries;
+        }
     } catch (e) {
         console.error('Error reading localStorage:', e);
-        const tpl = BUSINESS_TEMPLATES[businessType] || BUSINESS_TEMPLATES.trading;
-        if (!BUSINESS_TEMPLATES[businessType]) businessType = 'trading';
-        companyInfo = { name: tpl.companyName, tagline: tpl.tagline };
-        accounts = JSON.parse(JSON.stringify(tpl.accounts));
-        entries = JSON.parse(JSON.stringify(tpl.entries));
+        if (!(Array.isArray(accounts) && accounts.length > 0)) {
+            const tpl = BUSINESS_TEMPLATES[businessType] || BUSINESS_TEMPLATES.trading;
+            if (!BUSINESS_TEMPLATES[businessType]) businessType = 'trading';
+            companyInfo = { name: tpl.companyName, tagline: tpl.tagline };
+            accounts = JSON.parse(JSON.stringify(tpl.accounts));
+            entries = JSON.parse(JSON.stringify(tpl.entries));
+        }
     }
     updateBusinessTemplateButtons();
     applyCompanyInfoToUI();
@@ -402,27 +525,90 @@ function applyCompanyInfoToUI() {
 }
 
 function computeAccountingState() {
-    // HIGH6: unknown-account lines and invalid-category / invalid
-    // normal-balance / duplicate-code accounts are discrepancies, so
-    // phantom books can never read "Balanced".
+    // HIGH6: phantom books can never read "Balanced". Discrepancies:
+    // unknown-account lines; invalid-category / invalid normal-balance
+    // / duplicate-code accounts; statement that does not match the
+    // category (Revenue/Expenses -> Income Statement, else Balance
+    // Sheet); normalBalance flipped vs the category default
+    // (Assets/Expenses Debit, Liabilities/Equity/Revenue Credit);
+    // wash entries (same account debited AND credited in one entry,
+    // incl. both sides on one line); sub-cent amounts; unbalanced or
+    // zero entries; negative/non-finite amounts; opening balances
+    // whose debits do not net against their credits (below).
+    //
+    // openingBalance convention: signed in the account's NORMAL
+    // direction. Positive = an opening balance on the normal side
+    // (Debit-normal account: opening debit; Credit-normal: opening
+    // credit); negative = an opening balance on the opposite side.
+    // Account balance (normal direction) = openingBalance + journal
+    // movement in the normal direction, and debitBalance/creditBalance
+    // are derived from that total, so trial balance, income statement,
+    // balance sheet, ratios and the badge all include openings.
+    // Openings are NOT auto-plugged into equity: across accounts they
+    // must net debit = credit (e.g. Cash opening debit against Share
+    // Capital opening credit); if they do not, the badge flags the
+    // discrepancy instead of reading Balanced. The account form does
+    // not set openingBalance (it is preserved on edit); the validator
+    // keeps a finite one from imported/cloud books.
     const MM_CATEGORIES = ['Assets', 'Liabilities', 'Equity', 'Revenue', 'Expenses'];
+    const MM_DEFAULT_NORMAL = { Assets: 'Debit', Expenses: 'Debit', Liabilities: 'Credit', Equity: 'Credit', Revenue: 'Credit' };
+    const isSubCent = v => Math.abs(v * 100 - Math.round(v * 100)) > 1e-6;
     let discrepancyCount = 0;
+    let openingDebitTotal = 0;
+    let openingCreditTotal = 0;
     const accountMap = Object.create(null);
+    // Trend running totals start from the opening balances so the
+    // charts agree with the statements from the first entry on.
+    let runningRev = 0;
+    let runningExp = 0;
+    let runningAssets = 0;
+    let runningLiabilities = 0;
     (Array.isArray(accounts) ? accounts : []).forEach(acc => {
         if (!acc || typeof acc !== 'object') { discrepancyCount++; return; }
         if (Object.prototype.hasOwnProperty.call(accountMap, acc.code)) discrepancyCount++;
-        if (!MM_CATEGORIES.includes(acc.category)) discrepancyCount++;
-        if (acc.normalBalance !== 'Debit' && acc.normalBalance !== 'Credit') discrepancyCount++;
+        const categoryOk = MM_CATEGORIES.includes(acc.category);
+        if (!categoryOk) discrepancyCount++;
+        const normalOk = acc.normalBalance === 'Debit' || acc.normalBalance === 'Credit';
+        if (!normalOk) discrepancyCount++;
+        if (categoryOk) {
+            const expectedStatement = (acc.category === 'Revenue' || acc.category === 'Expenses')
+                ? 'Income Statement' : 'Balance Sheet';
+            if (acc.statement !== expectedStatement) discrepancyCount++;
+            if (normalOk && acc.normalBalance !== MM_DEFAULT_NORMAL[acc.category]) discrepancyCount++;
+        }
+        let openingBalance = 0;
+        if (acc.openingBalance !== undefined && acc.openingBalance !== null) {
+            const rawOpening = (typeof acc.openingBalance === 'number'
+                || (typeof acc.openingBalance === 'string' && acc.openingBalance.trim() !== ''))
+                ? Number(acc.openingBalance) : NaN;
+            if (!Number.isFinite(rawOpening)) discrepancyCount++;
+            else {
+                openingBalance = rawOpening;
+                if (isSubCent(openingBalance)) discrepancyCount++;
+            }
+        }
+        // Opening on the debit side, signed: Debit-normal positive
+        // opening is a debit; Credit-normal positive is a credit.
+        const openingSignedDebit = acc.normalBalance === 'Credit' ? -openingBalance : openingBalance;
+        if (openingSignedDebit > 0) openingDebitTotal += openingSignedDebit;
+        else openingCreditTotal += -openingSignedDebit;
+        if (acc.category === 'Revenue') runningRev += -openingSignedDebit;
+        else if (acc.category === 'Expenses') runningExp += openingSignedDebit;
+        else if (acc.category === 'Assets') runningAssets += openingSignedDebit;
+        else if (acc.category === 'Liabilities') runningLiabilities += -openingSignedDebit;
         accountMap[acc.code] = {
             ...acc,
+            openingBalance,
             totalDebit: 0,
             totalCredit: 0,
             debitBalance: 0,
             creditBalance: 0,
-            netBalance: 0,
+            netBalance: openingBalance,
             movements: []
         };
     });
+    const openingImbalance = Math.abs(openingDebitTotal - openingCreditTotal);
+    if (openingImbalance >= 0.01) discrepancyCount++;
 
     const sortedEntries = [...(Array.isArray(entries) ? entries : [])]
         .sort((a, b) => String(a?.date ?? '').localeCompare(String(b?.date ?? '')) || String(a?.id ?? '').localeCompare(String(b?.id ?? '')));
@@ -432,14 +618,13 @@ function computeAccountingState() {
 
     // Chronological Trend Tracking by Date
     const dateSnapshots = {};
-    let runningRev = 0;
-    let runningExp = 0;
-    let runningAssets = 0;
-    let runningLiabilities = 0;
 
     sortedEntries.forEach(entry => {
         const entryLines = Array.isArray(entry?.lines) ? entry.lines
             : (entry?.lines && typeof entry.lines === 'object' ? Object.values(entry.lines) : []);
+        let entryDebit = 0;
+        let entryCredit = 0;
+        const washByAccount = Object.create(null);
         entryLines.forEach(line => {
             const rawDebit = Number(line?.debit);
             const rawCredit = Number(line?.credit);
@@ -448,8 +633,15 @@ function computeAccountingState() {
                 || rawDebit < 0 || rawCredit < 0) discrepancyCount++;
             const debit = Number.isFinite(rawDebit) && rawDebit > 0 ? rawDebit : 0;
             const credit = Number.isFinite(rawCredit) && rawCredit > 0 ? rawCredit : 0;
+            if ((debit > 0 && isSubCent(debit)) || (credit > 0 && isSubCent(credit))) discrepancyCount++;
             grandTotalJournalDebit += debit;
             grandTotalJournalCredit += credit;
+            entryDebit += debit;
+            entryCredit += credit;
+            const wash = washByAccount[line?.accountCode]
+                || (washByAccount[line?.accountCode] = { debit: 0, credit: 0 });
+            wash.debit += debit;
+            wash.credit += credit;
 
             if (accountMap[line.accountCode]) {
                 const acc = accountMap[line.accountCode];
@@ -477,6 +669,13 @@ function computeAccountingState() {
                 discrepancyCount++; // line points at an account that does not exist
             }
         });
+        // Wash: one account both debited and credited in this entry
+        // (two lines, or both sides of a single line) nets to nothing
+        // real and must not let the books read Balanced.
+        Object.values(washByAccount).forEach(w => {
+            if (w.debit > 0 && w.credit > 0) discrepancyCount++;
+        });
+        if (entryDebit <= 0 || Math.abs(entryDebit - entryCredit) >= 0.01) discrepancyCount++;
 
         dateSnapshots[entry.date] = {
             date: entry.date,
@@ -504,11 +703,14 @@ function computeAccountingState() {
         tbTotalDebitMov += acc.totalDebit;
         tbTotalCreditMov += acc.totalCredit;
 
-        if (acc.totalDebit > acc.totalCredit) {
-            acc.debitBalance = acc.totalDebit - acc.totalCredit;
+        // Balance incl. openingBalance, signed debit-minus-credit:
+        // normal-direction netBalance flipped for Credit-normal.
+        const signedDebitBalance = acc.normalBalance === 'Credit' ? -acc.netBalance : acc.netBalance;
+        if (signedDebitBalance > 0) {
+            acc.debitBalance = signedDebitBalance;
             acc.creditBalance = 0;
-        } else if (acc.totalCredit > acc.totalDebit) {
-            acc.creditBalance = acc.totalCredit - acc.totalDebit;
+        } else if (signedDebitBalance < 0) {
+            acc.creditBalance = -signedDebitBalance;
             acc.debitBalance = 0;
         } else {
             acc.debitBalance = 0;
@@ -565,6 +767,7 @@ function computeAccountingState() {
 
     const cashBalance = accountMap['101'] ? (accountMap['101'].debitBalance - accountMap['101'].creditBalance) : 0;
     const hasDiscrepancy = discrepancyCount > 0
+        || openingImbalance >= 0.01
         || Math.abs(grandTotalJournalDebit - grandTotalJournalCredit) >= 0.01;
     const isSystemBalanced = !hasDiscrepancy
         && Math.abs(tbTotalDebitBal - tbTotalCreditBal) < 0.01 && Math.abs(totalAssets - totalLiabilitiesAndEquity) < 0.01;
@@ -579,6 +782,9 @@ function computeAccountingState() {
         tbTotalCreditMov,
         tbTotalDebitBal,
         tbTotalCreditBal,
+        openingDebitTotal,
+        openingCreditTotal,
+        openingImbalance,
         revenueAccounts,
         cogsAccounts,
         opexAccounts,

@@ -2,7 +2,10 @@
    Edition comes from data-edition on the <script> tag: "multi" (every user has private books)
    or "company" (one shared workspace for one company's staff).
    v3 hardening (audit 2026-12-21): version-checked writes, dirty-flag defer,
-   server timestamps, validated adopt, expiring invite codes. */
+   server timestamps, validated adopt, expiring invite codes.
+   Round-2 (re-audit 2026-12-21): edition-scoped cache/base/dirty keys,
+   persisted dirty flag + content fingerprint (no device-clock arbitration),
+   refused adopt never advances base or clears dirty. */
 (function () {
   const ED = document.currentScript.dataset.edition === 'company' ? 'company' : 'multi';
   /* ===== CONFIG — Money Mind v3 Firebase project (money-mind-v3).
@@ -36,26 +39,42 @@
   // A push only commits if the cloud is still at exactly this version.
   let baseVersion = 0, baseUpdatedAt = 0, baseBy = '';
   let pendingRemote = null;      // remote doc deferred while local edits are unsaved
+  let refusedMemo = null;        // identical empty/invalid remote already refused; suppress re-toast without advancing base
   let snoozedVersion = null;     // conflict version the user chose to keep both sides of
   let pushPending = false;       // debounce timer armed
   let pushInFlight = false;
   let requestGen = 0, consumedGen = 0; // dedupe queued pushes after conflict resolution
   let pushChain = Promise.resolve();
-  // Original (unsuffixed) local-cache keys, captured before enter() adds '@uid'.
+  // Edition-scoped key scheme (round-2): every per-user localStorage key is
+  // suffixed '@<edition>@<uid>' so multi and company can never share a cache,
+  // base version, stamp, or dirty flag on the same browser/account.
+  // STORAGE_KEYS values become '<base>@<edition>@<uid>'; app.js derives its
+  // stamp suffix as '@' + ENTRIES.split('@').slice(1).join('@'), which yields
+  // '@<edition>@<uid>', so its stamp is 'mm_last_save@<edition>@<uid>'.
+  const sufFor = uid => '@' + ED + '@' + uid;
+  const baseKeyFor = uid => 'mm_base_version' + sufFor(uid);
+  const dirtyKeyFor = uid => 'mm_dirty' + sufFor(uid);
+  // Original (unsuffixed) local-cache keys, captured before enter() suffixes them.
   // enter() must always derive suffixed keys from these, never append twice:
   // a second enter() used to double-suffix, load defaults, and (with a recent
   // mm_last_save) push those defaults over the real cloud books.
   const BASE_STORAGE_KEYS = (typeof STORAGE_KEYS !== 'undefined') ? { ...STORAGE_KEYS } : {};
   let enteredUid = null; // enter() runs once per uid per page load
   let failedUid = null; // uid whose enter() failed; error view shown, do not loop
-  function setBase(v, updatedAt, by) {
+  // persist=false: in-memory only. Used when adopt is REFUSED (empty/invalid
+  // remote) and for the both-changed stale base — a refused adopt must never
+  // advance or persist the base. The dashboard never persists a base either:
+  // merely viewing the live dashboard must not move the app's arbitration base.
+  function setBase(v, updatedAt, by, persist) {
     baseVersion = v;
     if (updatedAt != null) baseUpdatedAt = updatedAt;
     if (by != null) baseBy = by;
     // Persist so the next load can tell "cloud moved since my base" apart
     // from "my offline edits sit on top of the current cloud version",
     // without trusting either device's clock.
-    if (enteredUid) { try { localStorage.setItem('mm_base_version@' + enteredUid, String(v)); } catch (e) {} }
+    if (persist !== false && !isDash && enteredUid) {
+      try { localStorage.setItem(baseKeyFor(enteredUid), String(v)); } catch (e) {}
+    }
   }
 
   window.onload = null; // the old start-up ran before login; start-up now happens after login
@@ -81,7 +100,63 @@
     Object.values(doc.books || {}).forEach(flagEmpty);
     return doc;
   };
-  const fingerprint = doc => JSON.stringify([doc.businessType, doc.companyInfo, doc.accounts, doc.entries, doc.books]);
+  // Canonical content fingerprint: sorted keys, missing entries == [],
+  // entriesEmpty stripped, companyInfo normalized — so the same books hash
+  // identically from local globals and from a Firebase round-trip (which may
+  // reorder keys and drop empty arrays). fpHash is a cyrb53 hash of that
+  // fingerprint; only the hash is persisted, never the full doc.
+  const canon = v => Array.isArray(v) ? v.map(canon)
+    : (v && typeof v === 'object')
+      ? Object.keys(v).sort().reduce((o, k) => { if (v[k] !== undefined) o[k] = canon(v[k]); return o; }, {})
+      : v;
+  const normBook = b => ({
+    companyInfo: { name: String((b && b.companyInfo && b.companyInfo.name) || ''),
+      tagline: String((b && b.companyInfo && b.companyInfo.tagline) || '') },
+    accounts: arr(b && b.accounts), entries: arr(b && b.entries) });
+  const fingerprint = doc => JSON.stringify(canon({ businessType: doc.businessType, ...normBook(doc),
+    books: Object.keys(doc.books || {}).sort()
+      .reduce((o, k) => { o[k] = normBook(doc.books[k]); return o; }, {}) }));
+  const fpHash = doc => {
+    const str = fingerprint(doc);
+    let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+    for (let i = 0; i < str.length; i++) {
+      const ch = str.charCodeAt(i);
+      h1 = Math.imul(h1 ^ ch, 2654435761);
+      h2 = Math.imul(h2 ^ ch, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+    h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+    return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
+  };
+  /* Persisted dirty flag (round-2): written on every local save (app.js
+     saveSystemData funnels into pushToCloud), edition-scoped, holding only
+     {fp: hash of the saved books, base: cloud version the edits sit on}.
+     Cleared ONLY on a committed push of exactly that fingerprint or on a
+     clean adopt. Reload arbitration compares fingerprints + versions;
+     no device clock is ever consulted. */
+  function persistDirty() {
+    if (isDash || !enteredUid) return;
+    try {
+      localStorage.setItem(dirtyKeyFor(enteredUid),
+        JSON.stringify({ fp: fpHash(cleanDoc()), base: baseVersion }));
+    } catch (e) {}
+  }
+  function readPersistedDirty(uid) {
+    try {
+      const r = JSON.parse(localStorage.getItem(dirtyKeyFor(uid)) || 'null');
+      return (r && typeof r.fp === 'string') ? r : null;
+    } catch (e) { return null; }
+  }
+  function clearPersistedDirty(onlyFp) {
+    if (!enteredUid) return;
+    try {
+      if (onlyFp) { // clear only if the flag still describes exactly what committed
+        const r = readPersistedDirty(enteredUid);
+        if (!r || r.fp !== onlyFp) return;
+      }
+      localStorage.removeItem(dirtyKeyFor(enteredUid));
+    } catch (e) {}
+  }
   // QR visitors only ever see the current type's books, never the others.
   const mirror = (sourceDoc, version) => {
     if (!(token && Date.now() < tokenExp)) return Promise.resolve(false);
@@ -183,13 +258,29 @@
     };
   }
 
+  // Logout wipe: BOTH editions' scoped keys for this uid, plus every legacy
+  // form ('<base>@uid', 'mm_*@uid', global stamp) — on a shared computer
+  // neither edition's books may survive logout. Unsuffixed pre-login keys
+  // are left alone (they may be an un-imported browser cache, not this
+  // account's data; pre-existing behavior).
   const wipe = () => { try {
+    const uid = enteredUid || (auth && auth.currentUser && auth.currentUser.uid) || '';
     Object.values(STORAGE_KEYS).forEach(k => localStorage.removeItem(k));
-    const suf = STORAGE_KEYS.ENTRIES && STORAGE_KEYS.ENTRIES.includes('@')
-      ? '@' + STORAGE_KEYS.ENTRIES.split('@').slice(1).join('@') : '';
-    localStorage.removeItem('mm_last_save' + suf);
     localStorage.removeItem('mm_last_save'); // legacy global stamp
-    if (suf) localStorage.removeItem('mm_base_version' + suf);
+    if (!uid) return;
+    Object.values(BASE_STORAGE_KEYS).forEach(base => {
+      localStorage.removeItem(base + '@multi@' + uid);
+      localStorage.removeItem(base + '@company@' + uid);
+      localStorage.removeItem(base + '@' + uid); // legacy ambiguous-edition cache
+    });
+    ['multi', 'company'].forEach(ed => {
+      localStorage.removeItem('mm_last_save@' + ed + '@' + uid);
+      localStorage.removeItem('mm_base_version@' + ed + '@' + uid);
+      localStorage.removeItem('mm_dirty@' + ed + '@' + uid);
+    });
+    localStorage.removeItem('mm_last_save@' + uid);
+    localStorage.removeItem('mm_base_version@' + uid);
+    localStorage.removeItem('mm_dirty@' + uid);
   } catch (e) {} };
 
   function bar(u, role) {
@@ -449,11 +540,14 @@
     });
     return { book: { companyInfo: ci, accounts: accs, entries: ents }, dropped, errors: [] };
   }
-  // mmValidateBook reports dropped as {accounts, entries}; the fallback
-  // reports a plain number. Number({accounts,entries}) is NaN, which used
-  // to silence the quarantine warning entirely.
+  // mmValidateBook reports dropped as an object of counters
+  // ({accounts, entries, truncations, coercions, malformed, ...}); the
+  // fallback reports a plain number. Sum ALL numeric fields so new
+  // counters can never silently escape the quarantine warning.
   const droppedTotal = d => (typeof d === 'number' && isFinite(d)) ? d
-    : (d && typeof d === 'object') ? (Number(d.accounts) || 0) + (Number(d.entries) || 0) : 0;
+    : (d && typeof d === 'object')
+      ? Object.values(d).reduce((sum, v) => sum + ((typeof v === 'number' && isFinite(v)) ? v : 0), 0)
+      : 0;
   function validateBook(raw) {
     if (typeof window.mmValidateBook === 'function') {
       try {
@@ -494,9 +588,11 @@
     // Empty-book guard: a doc with no accounts AND no entries never wipes
     // books that exist on this device (minimal/malformed overwrite).
     // Delete-all-entries still adopts fine: the chart of accounts remains.
+    const localCurrent = (typeof booksByType !== 'undefined' && booksByType) ? booksByType[newType] : null;
     if (!current.book.accounts.length && !current.book.entries.length &&
         ((typeof accounts !== 'undefined' && accounts.length) ||
-         (typeof entries !== 'undefined' && entries.length))) {
+         (typeof entries !== 'undefined' && entries.length) ||
+         (localCurrent && (arr(localCurrent.accounts).length || arr(localCurrent.entries).length)))) {
       toast('The saved books were empty and were NOT loaded. Your current books were kept.', 'error');
       return false;
     }
@@ -514,9 +610,15 @@
       const rawBooks = (d.books && typeof d.books === 'object') ? d.books : {};
       Object.keys(rawBooks).forEach(k => {
         if (!BIZ_TYPES.includes(k)) { dropped++; return; } // unknown type: quarantine
+        if (k === newType) return; // current type already validated from the top level (authoritative)
         const r = validateBook(rawBooks[k]);
         dropped += r.dropped || 0;
-        if (r.book) newBooks[k] = r.book; else dropped++;
+        if (!r.book) { dropped++; return; } // invalid type: preserve the local one
+        // Empty-guard EVERY type: a mentioned-but-empty type must not wipe
+        // the local type (and an empty book stored for an unvisited type
+        // bricks switching/saving). Preserve local / store nothing, count it.
+        if (!r.book.accounts.length && !r.book.entries.length) { dropped++; return; }
+        newBooks[k] = r.book;
       });
       newBooks[newType] = JSON.parse(JSON.stringify(current.book));
     }
@@ -561,6 +663,8 @@
       localStorage.setItem(STORAGE_KEYS.ACCOUNTS, JSON.stringify(accounts));
       localStorage.setItem(STORAGE_KEYS.ENTRIES, JSON.stringify(entries));
       if (typeof booksByType !== 'undefined') localStorage.setItem(STORAGE_KEYS.BOOKS, JSON.stringify(booksByType));
+      // Stamp is informational only now (arbitration uses dirty+fingerprint);
+      // the derivation yields '@<edition>@<uid>', matching app.js's stamp key.
       const suf = STORAGE_KEYS.ENTRIES && STORAGE_KEYS.ENTRIES.includes('@')
         ? '@' + STORAGE_KEYS.ENTRIES.split('@').slice(1).join('@') : '';
       localStorage.setItem('mm_last_save' + suf, String(baseUpdatedAt || Date.now()));
@@ -568,9 +672,20 @@
   }
   function adoptRemote(d) {
     const ok = adopt(d);
+    if (!ok) {
+      // Refused adopt (empty/invalid remote): NEVER advance/persist base,
+      // never clear dirty (in-memory or persisted), never touch the cache.
+      // The memo only suppresses re-toasting the identical doc; a changed
+      // doc is retried, and the next local push aborts into the conflict
+      // flow where force-overwrite remains an explicit user choice.
+      refusedMemo = { v: verOf(d), updatedAt: d.updatedAt || 0, by: d.by || '' };
+      return false;
+    }
     setBase(verOf(d), d.updatedAt || 0, d.by || '');
     pendingRemote = null;
-    if (!ok) return false; // invalid remote quarantined; local books kept, base advanced so we don't loop
+    refusedMemo = null;
+    window.mmDirty = false; // clean adopt: local state now equals the cloud doc
+    clearPersistedDirty();
     persistLocalCache();
     if (typeof applyCompanyInfoToUI === 'function') applyCompanyInfoToUI();
     if (typeof updateBusinessTemplateButtons === 'function') updateBusinessTemplateButtons();
@@ -591,6 +706,8 @@
     // silently overwrite the other device on the next flush.
     if (d.device === me) return;
     if (pendingRemote && v === verOf(pendingRemote) && (d.updatedAt || 0) === (pendingRemote.updatedAt || 0)) return; // already handling
+    if (refusedMemo && v === refusedMemo.v && (d.updatedAt || 0) === refusedMemo.updatedAt &&
+        (d.by || '') === refusedMemo.by) return; // identical empty/invalid doc already refused
     // Compare version first, then updatedAt/by — never blind-skip an event
     // (the old code dropped the first live event whatever it contained).
     const isNewer = v > baseVersion ||
@@ -627,12 +744,22 @@
       'OK = Reload the latest saved version and DISCARD your unsaved local changes.\n' +
       'Cancel = Keep your local changes and choose whether to force-overwrite.');
     if (reload) {
-      window.mmDirty = false;
-      snoozedVersion = null;
+      if (adoptRemote(remote)) { // clean adopt clears dirty + persisted flag
+        snoozedVersion = null;
+        consumedGen = requestGen;
+        toast('Reloaded the latest saved version.', 'info');
+        return 'reloaded';
+      }
+      // Reload-latest REFUSED (empty/invalid remote): the user's unsaved
+      // local changes are NOT discarded — dirty (in-memory + persisted),
+      // base, and cache all stay exactly as they were.
+      window.mmDirty = true;
+      pendingRemote = remote;
+      snoozedVersion = verOf(remote);
       consumedGen = requestGen;
-      adoptRemote(remote);
-      toast('Reloaded the latest saved version.', 'info');
-      return 'reloaded';
+      toast('The latest saved version was empty or invalid, so it was NOT loaded. Your local changes are kept, still unsaved.', 'error',
+        { label: 'Resolve', onClick: () => { snoozedVersion = null; queueConflict(remote); } });
+      return 'kept';
     }
     const force = confirm('Force overwrite?\n\n' +
       'OK = Overwrite the newer saved version with your local books. Their changes will be lost.\n' +
@@ -658,7 +785,7 @@
     let snapshot;
     try { snapshot = cleanDoc(); }
     catch (e) { saveFailed(e); return 'failed'; }
-    const snapPrint = fingerprint(snapshot);
+    const snapPrint = fpHash(snapshot);
     const base = baseVersion || 0;
     let result;
     try {
@@ -694,9 +821,11 @@
     if (pendingRemote && verOf(pendingRemote) <= base + 1) pendingRemote = null;
     consumedGen = requestGen;
     let nowPrint = null;
-    try { nowPrint = fingerprint(cleanDoc()); } catch (e) {}
+    try { nowPrint = fpHash(cleanDoc()); } catch (e) {}
     if (nowPrint === snapPrint) {
-      window.mmDirty = false; // clear ONLY on successful push of exactly this state
+      window.mmDirty = false; // clear ONLY on committed push of exactly this state
+      clearPersistedDirty(snapPrint);
+      refusedMemo = null;
     } else {
       window.pushToCloud(); // edited while pushing: save the newer state too
     }
@@ -723,8 +852,10 @@
     if (!pushInFlight) { requestGen++; return pushNow(); } // retry a failed push now
     return pushChain; // a push is already running: wait for it (logout)
   }
+  window.mmMarkDirty = function () { window.mmDirty = true; persistDirty(); };
   window.pushToCloud = function () {
     if (!ref || isDash) return;
+    persistDirty(); // every local save (saveSystemData -> here) records dirty+fingerprint first
     requestGen++;
     pushPending = true;
     clearTimeout(pushTimer);
@@ -772,82 +903,102 @@
     if (isDash) { // read-only live view of the signed-in user's own books
       ref.on('value', s => {
         const d = s.val();
-        if (d) { adopt(d); setBase(verOf(d), d.updatedAt || 0, d.by || ''); applyCompanyInfoToUI(); }
+        if (d && adopt(d)) { setBase(verOf(d), d.updatedAt || 0, d.by || ''); applyCompanyInfoToUI(); }
         renderLiveDashboard();
       });
       $('mm-auth').style.display = 'none';
       return;
     }
 
-    // Local cache is separated per user so nobody sees another user's books on a shared computer.
+    /* Edition-scoped local cache (round-2): keys are '<base>@<edition>@<uid>'
+       so multi and company never share a cache on this browser/account.
+       Legacy '<base>@<uid>' keys are AMBIGUOUS — they could hold either
+       edition's books (possibly already polluted by cross-edition bleed) —
+       so they are treated as untrusted:
+         - cloud doc exists  -> legacy is ignored entirely (cloud is the
+           source of truth), left untouched so the other edition can still
+           be offered it / it stays recoverable; never blindly adopted.
+         - cloud doc absent and no edition cache -> the user is offered an
+           explicit import that NAMES this edition; declining leaves the
+           legacy cache untouched and starts fresh here.
+       Legacy base/stamp keys are never migrated (same ambiguity); the
+       stamp is no longer read for arbitration at all. */
     const orig = { ...BASE_STORAGE_KEYS };
-    Object.keys(STORAGE_KEYS).forEach(k => { STORAGE_KEYS[k] = BASE_STORAGE_KEYS[k] + '@' + u.uid; });
+    Object.keys(STORAGE_KEYS).forEach(k => { STORAGE_KEYS[k] = BASE_STORAGE_KEYS[k] + sufFor(u.uid); });
     const snap = (await ref.once('value')).val();
-    if (!snap && ED === 'multi' && localStorage.getItem(orig.ENTRIES) && confirm('Import the books already saved in this browser into your new account?')) {
-      Object.keys(orig).forEach(k => { const v = localStorage.getItem(orig[k]); if (v !== null) localStorage.setItem(STORAGE_KEYS[k], v); });
+    const hasEditionCache = localStorage.getItem(STORAGE_KEYS.ENTRIES) !== null;
+    const legacyKey = k => orig[k] + '@' + u.uid;
+    const hasLegacyCache = localStorage.getItem(legacyKey('ENTRIES')) !== null;
+    const copyKeys = keyOf => Object.keys(orig).forEach(k => {
+      const v = localStorage.getItem(keyOf(k));
+      if (v !== null) localStorage.setItem(STORAGE_KEYS[k], v);
+    });
+    if (!hasEditionCache && !snap && hasLegacyCache) {
+      const where = ED === 'company' ? 'company workspace' : 'private books';
+      if (confirm('Import the books saved in this browser from before the update into your ' + where + '?\n\n' +
+          'That older browser cache does not say which edition it came from, so only import it here if these are your ' +
+          (ED === 'company' ? 'company' : 'private') + ' books. Cancel starts fresh in this edition and leaves the old cache untouched.')) {
+        copyKeys(legacyKey);
+      }
+    } else if (!hasEditionCache && !snap && ED === 'multi' && localStorage.getItem(orig.ENTRIES) &&
+        confirm('Import the books already saved in this browser into your new account?')) {
+      copyKeys(k => orig[k]);
+    } else if (!hasEditionCache && snap && hasLegacyCache) {
+      toast('An older browser cache from before the update was NOT imported here: it does not say which edition it belongs to, and the cloud books are the source of truth. It was left untouched.', 'info');
     }
     loadSystemData();
-    // Last-save stamp is per user (app.js saveSystemData writes the same key).
-    // Migrate the old global stamp once, then remove it so another user on this
-    // browser cannot inherit it.
-    const lastSaveKey = 'mm_last_save@' + u.uid;
-    let localSaveAt = Number(localStorage.getItem(lastSaveKey)) || 0;
-    // Migrate the legacy global stamp only when this uid actually has local
-    // books it could belong to. A brand-new uid (e.g. account deleted and
-    // recreated with the same email) must not inherit a previous account's
-    // stamp and have its empty cache treated as newer than the cloud.
-    if (!localSaveAt && localStorage.getItem(STORAGE_KEYS.ENTRIES) !== null) {
-      localSaveAt = Number(localStorage.getItem('mm_last_save')) || 0;
-      if (localSaveAt) {
-        try { localStorage.setItem(lastSaveKey, String(localSaveAt)); localStorage.removeItem('mm_last_save'); } catch (e) {}
-      }
-    }
-    /* Load arbitration by VERSION, not device clocks (HIGH4):
-       storedBase = cloud version this browser last saw. If the cloud is
-       still at storedBase, a newer local stamp means offline edits on top
-       of exactly this cloud doc -> push them (version-checked).
-       If the cloud moved past storedBase AND local also changed, both
-       sides changed -> conflict dialog, neither silently wins.
-       Legacy/first-v3 load (no storedBase): the stamp is only a tiebreak
-       hint, and the push is still version-checked against the snapshot. */
+    /* Reload arbitration by persisted dirty flag + fingerprint + version —
+       never by device clock (a slow/fast clock must not decide whose books
+       win). localDirty only when the persisted flag exists AND its
+       fingerprint matches the books just loaded from the edition cache AND
+       those books differ from the cloud doc. A flag whose fingerprint no
+       longer matches the cache is stale/tampered and is not trusted.
+       storedBase = cloud version this browser (this edition) last saw. */
+    const persistedDirty = readPersistedDirty(u.uid);
+    let localFp = null;
+    try { localFp = fpHash(cleanDoc()); } catch (e) {}
+    const cloudFp = snap ? fpHash(snap) : null;
+    const localDirty = !!(persistedDirty && localFp && persistedDirty.fp === localFp &&
+      (!snap || localFp !== cloudFp));
     const snapVer = verOf(snap);
     let storedBase = null;
     try {
-      const sb = localStorage.getItem('mm_base_version@' + u.uid);
+      const sb = localStorage.getItem(baseKeyFor(u.uid));
       if (sb !== null && sb !== '' && isFinite(Number(sb))) storedBase = Number(sb);
     } catch (e) {}
-    const localStampNewer = !!(snap && localSaveAt > (snap.updatedAt || 0) + 1000);
+    if (storedBase === null && localDirty && typeof persistedDirty.base === 'number')
+      storedBase = persistedDirty.base; // base recorded with the dirty flag itself
     let localNewer = false, bothChanged = false;
-    if (snap && storedBase !== null && snapVer === storedBase) localNewer = localStampNewer;
-    else if (snap && storedBase !== null && snapVer > storedBase) bothChanged = localStampNewer;
-    else if (snap) localNewer = localStampNewer;
-    // Safety net (initial load only): never let empty/default local books
-    // overwrite a cloud snapshot that has real entries, however new the local
-    // stamp claims to be. User actions after load (incl. deleting every entry)
-    // still save normally via saveSystemData/pushToCloud.
-    if (snap && (localNewer || bothChanged) && arr(snap.entries).length) {
-      const rawLocal = localStorage.getItem(STORAGE_KEYS.ENTRIES);
-      let localCount = null;
-      try { const parsed = rawLocal ? JSON.parse(rawLocal) : null; localCount = Array.isArray(parsed) ? parsed.length : null; } catch (e) {}
-      const isDefaultDemo = typeof DEFAULT_ENTRIES !== 'undefined' && Array.isArray(entries)
-        && entries.length === DEFAULT_ENTRIES.length
-        && entries.every((en, i) => en.id === DEFAULT_ENTRIES[i].id && en.description === DEFAULT_ENTRIES[i].description);
-      if (!rawLocal || localCount === 0 || isDefaultDemo) { localNewer = false; bothChanged = false; }
-    }
-    if (snap && !localNewer && !bothChanged) {
-      adopt(snap);
-      setBase(snapVer, snap.updatedAt || 0, snap.by || '');
-      window.mmDirty = false;
+    if (snap && localDirty && storedBase !== null && snapVer === storedBase) localNewer = true;
+    else if (snap && localDirty) bothChanged = true; // cloud moved (or base unknown): never blind-push
+    if (snap && !localDirty) {
+      if (adopt(snap)) {
+        setBase(snapVer, snap.updatedAt || 0, snap.by || '');
+        window.mmDirty = false;
+        clearPersistedDirty(); // clean adopt
+        persistLocalCache();   // edition cache now mirrors the cloud doc
+      } else {
+        // Refused adopt at enter (empty/invalid cloud): keep local books,
+        // do NOT advance/persist base, do NOT clear the persisted dirty
+        // flag. A later edit pushes against the stale base, aborts, and
+        // force-overwrite stays an explicit conflict choice.
+        setBase(storedBase !== null ? storedBase : 0, snap.updatedAt || 0, snap.by || '', false);
+        window.mmDirty = false;
+        refusedMemo = { v: snapVer, updatedAt: snap.updatedAt || 0, by: snap.by || '' };
+      }
     } else if (bothChanged) {
-      // Keep local visible, base deliberately stale so any push aborts
-      // into the conflict flow instead of overwriting the newer cloud doc.
-      setBase(storedBase, snap.updatedAt || 0, snap.by || '');
+      // Keep local visible, base deliberately stale (or -1 when unknown, so
+      // no version can match) — any push aborts into the conflict flow
+      // instead of overwriting the newer cloud doc. Not persisted.
+      setBase(storedBase !== null ? storedBase : -1, snap.updatedAt || 0, snap.by || '', false);
       window.mmDirty = true;
       pendingRemote = snap;
     } else if (snap && localNewer) {
       setBase(snapVer, snap.updatedAt || 0, snap.by || '');
+      window.mmDirty = true;
     } else if (!snap) {
       setBase(0, 0, '');
+      window.mmDirty = localDirty;
       if (!localStorage.getItem(STORAGE_KEYS.ENTRIES)) entries = []; // fresh account: standard chart of accounts, no demo entries
     }
     applyCompanyInfoToUI();
@@ -878,7 +1029,8 @@
       if (!d || Date.now() > d.expiresAt) return lock();
       clearInterval(timer);
       timer = setInterval(() => { if (Date.now() > d.expiresAt) lock(); }, 1000);
-      adopt(d); setBase(verOf(d), d.updatedAt || 0, d.by || ''); applyCompanyInfoToUI(); renderLiveDashboard();
+      if (adopt(d)) setBase(verOf(d), d.updatedAt || 0, d.by || '');
+      applyCompanyInfoToUI(); renderLiveDashboard();
     }, lock);
   }
 
