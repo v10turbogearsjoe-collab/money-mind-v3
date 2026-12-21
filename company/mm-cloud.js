@@ -1,0 +1,887 @@
+/* Money Mind - login + protected cloud sync.
+   Edition comes from data-edition on the <script> tag: "multi" (every user has private books)
+   or "company" (one shared workspace for one company's staff).
+   v3 hardening (audit 2026-12-21): version-checked writes, dirty-flag defer,
+   server timestamps, validated adopt, expiring invite codes. */
+(function () {
+  const ED = document.currentScript.dataset.edition === 'company' ? 'company' : 'multi';
+  /* ===== CONFIG — Money Mind v3 Firebase project (money-mind-v3).
+     This is the ONLY config object; both mm-cloud.js copies are identical.
+     Old v1/v2 project untouched. ===== */
+  const FIREBASE_CONFIG = {
+    apiKey: "AIzaSyDjw1RBLJRiL-dtPG2fSjkWQZ9HJ_wipUQ",
+    authDomain: "money-mind-v3.firebaseapp.com",
+    databaseURL: "https://money-mind-v3-default-rtdb.europe-west1.firebasedatabase.app",
+    projectId: "money-mind-v3",
+    storageBucket: "money-mind-v3.firebasestorage.app",
+    messagingSenderId: "561303952681",
+    appId: "1:561303952681:web:a8f58460dcc890189bab38"
+  };
+  firebase.initializeApp(FIREBASE_CONFIG);
+  const db = firebase.database();
+  const isDash = typeof renderLiveDashboard === 'function';
+  const auth = isDash ? null : firebase.auth();
+  const $ = id => document.getElementById(id);
+  const arr = v => Array.isArray(v) ? v : (v && typeof v === 'object' ? Object.values(v) : []);
+  const me = Math.random().toString(36).slice(2);
+  const newCode = () => [...crypto.getRandomValues(new Uint8Array(10))].map(b => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 32]).join('');
+  const SV = () => firebase.database.ServerValue.TIMESTAMP; // server clock, never the device clock
+  const verOf = d => (d && typeof d.version === 'number' && isFinite(d.version)) ? Math.floor(d.version) : 0; // legacy doc = 0
+  const toast = (m, t, a) => { try { if (typeof showToast === 'function') showToast(m, t || 'info', a || null); } catch (e) {} };
+  const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // invite codes expire 7 days after issue/rotation
+  const inviteCodeOf = v => (typeof v === 'string' ? v : (v && typeof v.code === 'string' ? v.code : ''));
+  const inviteExpiryOf = v => (v && typeof v.createdAt === 'number') ? v.createdAt + INVITE_TTL_MS : null;
+  let ref = null, pushTimer = null, note = '';
+  // Version this client last saw on the cloud doc (enter/adopt/own write).
+  // A push only commits if the cloud is still at exactly this version.
+  let baseVersion = 0, baseUpdatedAt = 0, baseBy = '';
+  let pendingRemote = null;      // remote doc deferred while local edits are unsaved
+  let snoozedVersion = null;     // conflict version the user chose to keep both sides of
+  let pushPending = false;       // debounce timer armed
+  let pushInFlight = false;
+  let requestGen = 0, consumedGen = 0; // dedupe queued pushes after conflict resolution
+  let pushChain = Promise.resolve();
+  // Original (unsuffixed) local-cache keys, captured before enter() adds '@uid'.
+  // enter() must always derive suffixed keys from these, never append twice:
+  // a second enter() used to double-suffix, load defaults, and (with a recent
+  // mm_last_save) push those defaults over the real cloud books.
+  const BASE_STORAGE_KEYS = (typeof STORAGE_KEYS !== 'undefined') ? { ...STORAGE_KEYS } : {};
+  let enteredUid = null; // enter() runs once per uid per page load
+  let failedUid = null; // uid whose enter() failed; error view shown, do not loop
+  function setBase(v, updatedAt, by) {
+    baseVersion = v;
+    if (updatedAt != null) baseUpdatedAt = updatedAt;
+    if (by != null) baseBy = by;
+    // Persist so the next load can tell "cloud moved since my base" apart
+    // from "my offline edits sit on top of the current cloud version",
+    // without trusting either device's clock.
+    if (enteredUid) { try { localStorage.setItem('mm_base_version@' + enteredUid, String(v)); } catch (e) {} }
+  }
+
+  window.onload = null; // the old start-up ran before login; start-up now happens after login
+  // Public dashboard link (no login): random token + the QR's 30-minute window, mirrored to shared/<token>.
+  let token = '', tokenExp = 0, tokenTimer = null, mirrorFailing = false;
+  // Clean snapshot of the books doc (no version/updatedAt yet). JSON round-trip
+  // strips undefined/functions and turns NaN/Infinity into null, so no field
+  // Firebase rejects can ride along.
+  const cleanDoc = () => JSON.parse(JSON.stringify({ businessType, companyInfo, accounts, entries,
+    books: (typeof booksByType !== 'undefined' ? booksByType : {}), by: me }));
+  const fingerprint = doc => JSON.stringify([doc.businessType, doc.companyInfo, doc.accounts, doc.entries, doc.books]);
+  // QR visitors only ever see the current type's books, never the others.
+  const mirror = (sourceDoc, version) => {
+    if (!(token && Date.now() < tokenExp)) return Promise.resolve();
+    if (!auth || !auth.currentUser) return Promise.resolve();
+    let shared;
+    try {
+      const { books, ...rest } = sourceDoc || cleanDoc();
+      shared = { ...rest, version: version != null ? version : (baseVersion || 0),
+        updatedAt: SV(), owner: auth.currentUser.uid, expiresAt: tokenExp };
+    } catch (e) { mirrorFailed(e); return Promise.resolve(); }
+    return db.ref('shared/' + token).set(shared)
+      .then(() => { mirrorFailing = false; })
+      .catch(mirrorFailed);
+  };
+  function mirrorFailed(e) {
+    console.error('Money Mind QR mirror failed', e);
+    if (mirrorFailing) return; // warn once per failure streak, not on every keystroke
+    mirrorFailing = true;
+    const code = e && e.code ? '[' + e.code + '] ' : '';
+    toast('QR live view could not update ' + code + ((e && e.message) || e) +
+      ' Visitors may see older numbers; your books still save normally.', 'error');
+  }
+  // app.js calls this directly on a company-type switch so active
+  // QR visitors follow to the new type without a fresh QR.
+  window.mmMirrorShared = mirror;
+  if (typeof encodeQrSnapshot === 'function') window.encodeQrSnapshot = async () => {
+    // Rotate the token on EVERY new QR generation and delete the old shared
+    // node, so a photo of an old QR dies instead of reviving on renewal.
+    const old = token;
+    token = Array.from(crypto.getRandomValues(new Uint8Array(24)), b => (b % 36).toString(36)).join('');
+    tokenExp = (typeof qrExpiresAt !== 'undefined' && qrExpiresAt > Date.now()) ? qrExpiresAt : Date.now() + 30 * 60 * 1000;
+    const t = token;
+    clearTimeout(tokenTimer);
+    tokenTimer = setTimeout(() => db.ref('shared/' + t).remove().catch(() => {}), Math.max(0, tokenExp - Date.now()) + 1000);
+    if (old && old !== t) db.ref('shared/' + old).remove().catch(() => {}); // best-effort
+    await mirror();
+    return t;
+  };
+
+  const inp = 'mm-field';
+  const btn = '';
+  function view(html) {
+    let o = $('mm-auth');
+    if (!o) {
+      o = document.createElement('div');
+      o.id = 'mm-auth';
+      o.className = 'fixed inset-0 z-[100] flex items-center justify-center p-4 overflow-auto';
+      document.body.appendChild(o);
+    }
+    o.style.display = 'flex';
+    o.innerHTML = html;
+  }
+
+  function login() {
+    const co = ED === 'company';
+    view(`<div class="mm-auth-split"><aside class="mm-auth-aside mm-ruled-dark"><svg class="mm-mark mm-mark-lg" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#0E5B45"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#B98A2F"/></svg><div class="mm-auth-word">Money Mind</div><div class="mm-auth-est">Ledger · Est. 2026</div><p class="mm-auth-line">Every debit has its credit.<br>Every book, balanced.</p><div class="mm-auth-folio">Dr&nbsp;&nbsp;·&nbsp;&nbsp;Cr</div></aside>
+    <form id="mm-f" class="mm-auth-card space-y-3">
+      <div class="mm-auth-lockup"><svg class="mm-mark" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#0E5B45"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#B98A2F"/></svg><div><div class="mm-auth-lockup-word">Money Mind</div><div class="eyebrow">Ledger · Est. 2026</div></div></div>
+      <h2 class="mm-auth-title">${co ? 'Company workspace' : 'Welcome back'}</h2>
+      <p class="mm-auth-sub">${co ? 'Staff login only. New staff need the admin invite code.' : 'Sign in to your private books.'}</p>
+      <input id="mm-e" type="email" required autocomplete="email" placeholder="Email" class="${inp}">
+      <input id="mm-p" type="password" required minlength="6" autocomplete="current-password" placeholder="Password (min 6 characters)" class="${inp}">
+      ${co ? `<input id="mm-c" maxlength="32" placeholder="Invite code (new staff only)" class="${inp}">` : ''}
+      <label class="flex items-start gap-2 text-xs" style="color:#55655C;line-height:1.5"><input type="checkbox" id="mm-age" class="mt-0.5"><span>I confirm I am 18 or older and agree to the <a href="${ED === 'company' ? '../' : ''}terms.html" target="_blank" class="mm-auth-link">Terms</a> and <a href="${ED === 'company' ? '../' : ''}privacy.html" target="_blank" class="mm-auth-link">Privacy Policy</a> (required to create an account)</span></label>
+      <div id="mm-m" class="text-xs font-bold text-rose-600"></div>
+      <button class="mm-auth-btn">Sign in</button>
+      <button type="button" id="mm-s" class="mm-auth-btn-ghost">Create account</button>
+      <button type="button" id="mm-r" class="mm-auth-link">Forgot password?</button>
+    </form></div>`);
+    $('mm-m').textContent = note; note = '';
+    const creds = () => { if (co) sessionStorage.setItem('mm_code', $('mm-c').value.trim()); return [$('mm-e').value.trim(), $('mm-p').value]; };
+    const fail = e => {
+      $('mm-m').className = 'text-xs font-bold text-rose-600';
+      $('mm-m').textContent = ({
+        'auth/invalid-credential': 'Wrong email or password.', 'auth/user-not-found': 'Wrong email or password.',
+        'auth/wrong-password': 'Wrong email or password.', 'auth/email-already-in-use': 'This email already has an account - sign in instead.',
+        'auth/weak-password': 'Password must be at least 6 characters.', 'auth/too-many-requests': 'Too many attempts - try again later.'
+      })[e.code] || e.message;
+    };
+    let busy = false;
+    const setBusy = v => { busy = v; document.querySelectorAll('#mm-f button').forEach(b => { b.disabled = v; }); };
+    const run = p => { if (busy) return; setBusy(true); p.catch(fail).finally(() => setBusy(false)); };
+    $('mm-f').onsubmit = ev => { ev.preventDefault(); if (!$('mm-e').value.trim()) { $('mm-m').textContent = 'Enter your email.'; return; } run(auth.signInWithEmailAndPassword(...creds())); };
+    $('mm-s').onclick = () => {
+      if (busy) return;
+      if (!$('mm-age').checked) { $('mm-m').className = 'text-xs font-bold text-rose-600'; $('mm-m').textContent = 'Please confirm you are 18 or older and agree to the Terms and Privacy Policy.'; return; }
+      if (!$('mm-p').value.trim()) { $('mm-m').className = 'text-xs font-bold text-rose-600'; $('mm-m').textContent = 'Password cannot be only spaces.'; return; }
+      if ($('mm-f').reportValidity()) run(auth.createUserWithEmailAndPassword(...creds()));
+    };
+    $('mm-r').onclick = () => {
+      const e = $('mm-e').value.trim();
+      if (!e) { $('mm-m').textContent = 'Type your email first.'; return; }
+      auth.sendPasswordResetEmail(e).then(() => { $('mm-m').className = 'text-xs font-bold text-pine-600'; $('mm-m').textContent = 'Reset link sent - check your email.'; }, fail);
+    };
+  }
+
+  const wipe = () => { try {
+    Object.values(STORAGE_KEYS).forEach(k => localStorage.removeItem(k));
+    const suf = STORAGE_KEYS.ENTRIES && STORAGE_KEYS.ENTRIES.includes('@')
+      ? '@' + STORAGE_KEYS.ENTRIES.split('@').slice(1).join('@') : '';
+    localStorage.removeItem('mm_last_save' + suf);
+    localStorage.removeItem('mm_last_save'); // legacy global stamp
+    if (suf) localStorage.removeItem('mm_base_version' + suf);
+  } catch (e) {} };
+
+  function bar(u, role) {
+    const old = $('mm-userbar'); if (old) old.remove(); // retry after failed enter must not stack bars
+    const oldPanel = $('mm-members'); if (oldPanel) oldPanel.remove();
+    const b = document.createElement('div');
+    b.id = 'mm-userbar'; b.className = 'no-print';
+    b.innerHTML = '<span></span><button id="mm-code" class="hidden" title="Click to copy the invite code"></button><button id="mm-copy" class="hidden" title="Copy invite code">Copy</button><button id="mm-new" class="hidden" title="Generate a new invite code" aria-label="Generate a new invite code">&#8635;</button><button id="mm-members-btn" class="hidden" title="View and remove company members">Members</button><button id="mm-out">Log out</button>';
+    b.firstChild.textContent = u.email + (role ? ' \u00b7 ' + role : '');
+    document.body.appendChild(b);
+    $('mm-out').onclick = async () => { wipe(); await auth.signOut(); location.reload(); };
+    if (role === 'admin') {
+      const c = $('mm-code'), cp = $('mm-copy'), nw = $('mm-new'), mb = $('mm-members-btn');
+      let code = '';
+      [c, cp, nw, mb].forEach(el => el.classList.remove('hidden'));
+      let inviteMigrated = false;
+      db.ref('company/inviteCode').on('value', s => {
+        const v = s.val();
+        // Legacy string invite (pre-v3): migrate in place, same code, so
+        // staff joins work and the 7-day window starts now. Admin-only
+        // write per rules; join() does the same for a brand-new admin.
+        if (!inviteMigrated && v && (typeof v === 'string' || typeof v.createdAt !== 'number') && inviteCodeOf(v)) {
+          inviteMigrated = true;
+          db.ref('company/inviteCode').set({ code: inviteCodeOf(v), createdAt: SV() })
+            .catch(e => toast('Could not migrate invite code: ' + ((e && e.message) || e), 'error'));
+        }
+        code = inviteCodeOf(v);
+        const exp = inviteExpiryOf(v);
+        let label = 'Invite: ' + (code || '...');
+        if (code && exp) label += Date.now() > exp
+          ? ' (EXPIRED - rotate)'
+          : ' (expires ' + new Date(exp).toLocaleDateString() + ')';
+        else if (code) label += ' (rotate to set 7-day expiry)';
+        c.textContent = label;
+      });
+      const copyCode = async () => {
+        if (!code) return;
+        try { await navigator.clipboard.writeText(code); }
+        catch (e) {
+          const t = document.createElement('textarea');
+          t.value = code; document.body.appendChild(t); t.select();
+          try { document.execCommand('copy'); } catch (e2) {}
+          t.remove();
+        }
+        cp.textContent = 'Copied!';
+        setTimeout(() => { cp.textContent = 'Copy'; }, 1500);
+      };
+      c.onclick = copyCode;
+      cp.onclick = copyCode;
+      nw.onclick = () => {
+        if (confirm('Generate a new invite code? The old one stops working immediately. The new code expires in 7 days.'))
+          db.ref('company/inviteCode').set({ code: newCode(), createdAt: SV() })
+            .catch(e => toast('Could not rotate invite code: ' + ((e && e.message) || e), 'error'));
+      };
+      // Member list + removal (admin only; rules allow admin to delete
+      // non-admin member records). Emails go in via textContent only.
+      let members = {}, panelOpen = false;
+      const panel = document.createElement('div');
+      panel.id = 'mm-members'; panel.className = 'no-print';
+      panel.style.cssText = 'position:fixed;right:18px;bottom:76px;z-index:56;display:none;min-width:280px;max-width:min(92vw,380px);max-height:60vh;overflow:auto;background:rgba(6,35,27,.96);color:#EDE7D8;border-radius:14px;padding:14px 16px;font-size:13px;line-height:1.5;box-shadow:0 12px 32px rgba(0,0,0,.35)';
+      document.body.appendChild(panel);
+      const renderMembers = () => {
+        panel.textContent = '';
+        const title = document.createElement('strong');
+        title.textContent = 'Company members';
+        panel.appendChild(title);
+        const uids = Object.keys(members || {});
+        if (!uids.length) {
+          const d = document.createElement('div');
+          d.textContent = 'No members yet. Share the invite code to add staff.';
+          panel.appendChild(d);
+        }
+        uids.forEach(uid => {
+          const m = members[uid] || {};
+          const row = document.createElement('div');
+          row.style.cssText = 'display:flex;align-items:center;gap:8px;margin-top:8px';
+          const who = document.createElement('span');
+          who.style.cssText = 'flex:1;word-break:break-all';
+          who.textContent = (m.email || uid) + ' \u00b7 ' + (m.role || 'member');
+          row.appendChild(who);
+          if (m.role !== 'admin' && uid !== u.uid) {
+            const rm = document.createElement('button');
+            rm.textContent = 'Remove';
+            rm.style.cssText = 'background:#fff;color:#7f1d1d;border:0;border-radius:999px;padding:4px 12px;font-weight:700;cursor:pointer';
+            rm.onclick = () => {
+              if (!confirm('Remove ' + (m.email || uid) + ' from the company workspace? They lose access to the shared books immediately.')) return;
+              db.ref('company/members/' + uid).remove()
+                .then(() => toast('Member removed.', 'info'))
+                .catch(e => toast('Could not remove member: ' + ((e && e.message) || e), 'error'));
+            };
+            row.appendChild(rm);
+          }
+          panel.appendChild(row);
+        });
+      };
+      db.ref('company/members').on('value', s => { members = s.val() || {}; if (panelOpen) renderMembers(); },
+        e => toast('Could not load members: ' + ((e && e.message) || e), 'error'));
+      mb.onclick = () => {
+        panelOpen = !panelOpen;
+        panel.style.display = panelOpen ? 'block' : 'none';
+        if (panelOpen) renderMembers();
+      };
+    }
+  }
+
+  /* ===== Honeypot (decoy traps; grants NO access, real app never uses this data) =====
+     Fake bait at honeypot/bait is publicly readable and contains a decoy invite code.
+     Using that code, or writing to guessed root paths (admin/config/backup), trips a
+     create-only, size-capped trap record. Only the company admin can read traps and
+     gets a warning banner. Trap records live under honeypot/ only — never under
+     company/members, so they cannot satisfy any data-access rule. */
+  const HP_CODE = 'MM-LEGACY-7F3K9'; // decoy only; not a real credential
+  const hpSeed = () => db.ref('honeypot/bait').once('value').then(s => {
+    if (s.exists()) return;
+    return db.ref('honeypot/bait').set({
+      inviteCode: HP_CODE, adminEmail: 'admin@moneymind-legacy.example',
+      apiKey: 'mm_legacy_disabled_00000000', exportUrl: 'https://example.invalid/legacy-export.json',
+      note: 'Legacy config - migrated, do not use', updatedAt: SV()
+    });
+  }).catch(() => {});
+  const hpTripped = (slot, u) => {
+    db.ref('honeypot/alerts/' + slot).set({ path: slot, at: SV(), by: u ? u.uid : 'anon' }).catch(() => {});
+  };
+  let hpWatching = false;
+  function hpWatch() {
+    if (hpWatching) return; hpWatching = true; // retry must not stack listeners
+    const traps = new Map(); // id -> {label, at, ref}
+    const dismissed = () => { try { return JSON.parse(localStorage.getItem('mm_hp_dismissed') || '[]'); } catch (e) { return []; } };
+    function render() {
+      let b = $('mm-honeypot');
+      const live = [...traps.entries()].filter(([id]) => !dismissed().includes(id));
+      if (!live.length) { if (b) b.remove(); return; }
+      if (!b) {
+        b = document.createElement('div');
+        b.id = 'mm-honeypot'; b.className = 'no-print'; b.setAttribute('role', 'alert');
+        b.style.cssText = 'position:fixed;left:12px;right:12px;bottom:12px;z-index:120;background:#7f1d1d;color:#fff;border-radius:14px;padding:14px 16px;font-size:13px;line-height:1.5;box-shadow:0 12px 32px rgba(0,0,0,.35)';
+        document.body.appendChild(b);
+      }
+      b.textContent = '';
+      const title = document.createElement('strong');
+      title.textContent = 'Security alert: honeypot triggered. ';
+      b.appendChild(title);
+      b.appendChild(document.createTextNode(
+        live.map(([, t]) => t.label + (t.at ? ' (' + new Date(t.at).toLocaleString() + ')' : '')).join('; ') +
+        '. Someone touched decoy data that no real user should ever see. They got NO access to your books. ' +
+        'Recommended: rotate the invite code, check company members, and change your password if anything looks off. '));
+      const mkBtn = (label, fn) => {
+        const btn = document.createElement('button');
+        btn.textContent = label;
+        btn.style.cssText = 'margin:6px 6px 0 0;background:#fff;color:#7f1d1d;border:0;border-radius:999px;padding:6px 14px;font-weight:700;cursor:pointer';
+        btn.onclick = fn; b.appendChild(btn);
+      };
+      mkBtn('Dismiss', () => {
+        localStorage.setItem('mm_hp_dismissed', JSON.stringify([...dismissed(), ...live.map(([id]) => id)]));
+        render();
+      });
+      mkBtn('Clear traps', () => { live.forEach(([, t]) => t.ref.remove().catch(() => {})); });
+    }
+    const watch = (path, label, fmt) => db.ref(path).on('value', s => {
+      const v = s.val();
+      if (v && typeof v === 'object' && fmt === 'list') {
+        Object.entries(v).forEach(([k, rec]) => traps.set(path + '/' + k,
+          { label: label + ' (' + ((rec && rec.email) || k) + ')', at: rec && rec.at, ref: db.ref(path + '/' + k) }));
+      } else if (v) {
+        traps.set(path, { label, at: (v && v.at) || null, ref: db.ref(path) });
+      } else {
+        [...traps.keys()].filter(id => id === path || id.startsWith(path + '/')).forEach(id => traps.delete(id));
+      }
+      render();
+    }, () => {}); // permission denied = not the admin; stay silent
+    watch('honeypot/alerts', 'decoy alert', 'list');
+    watch('honeypot/trapMembers', 'decoy invite code used', 'list');
+    ['admin', 'config', 'backup'].forEach(p => watch(p, 'write to guessed path /' + p, 'one'));
+  }
+  /* ===== end honeypot ===== */
+
+  // Company edition: first account to register becomes admin; everyone else needs the admin's invite code.
+  // Invite is stored as {code, createdAt}; rules reject joins once it is older than 7 days.
+  async function join(u) {
+    const mem = db.ref('company/members/' + u.uid), adm = db.ref('company/admin');
+    const m = (await mem.once('value')).val();
+    if (m) return m.role;
+    const isAdmin = async () => { try { return (await adm.once('value')).val() === u.uid; } catch (e) { return false; } };
+    if (!(await isAdmin())) { try { await adm.set(u.uid); } catch (e) {} }
+    if (await isAdmin()) {
+      await mem.set({ role: 'admin', email: u.email, at: SV() });
+      const ic = db.ref('company/inviteCode');
+      const cur = (await ic.once('value')).val();
+      if (!cur) await ic.set({ code: newCode(), createdAt: SV() });
+      else if (typeof cur === 'string') await ic.set({ code: cur, createdAt: SV() }); // legacy code: starts its 7-day window now; rotate to kill it sooner
+      else if (!cur.code) await ic.set({ code: newCode(), createdAt: SV() });
+      else if (typeof cur.createdAt !== 'number') await ic.set({ code: cur.code, createdAt: SV() });
+      return 'admin';
+    }
+    const c = (sessionStorage.getItem('mm_code') || '').trim().toUpperCase();
+    if (c === HP_CODE) { // decoy code from the honeypot bait: record the trap, grant nothing
+      db.ref('honeypot/trapMembers/' + u.uid).set({ role: 'trap', code: c, email: u.email, at: SV() }).catch(() => {});
+      hpTripped('invite', u);
+      throw new Error('Invalid invite code.');
+    }
+    if (!c) throw new Error('This company workspace already exists — its admin account was created earlier, so a new account joins as staff and needs the invite code. Sign in with the original admin email to see the code (bottom-right), or enter the invite code here to join with this account.');
+    try { await mem.set({ role: 'member', email: u.email, code: c, at: SV() }); }
+    catch (e) { throw new Error('Invalid or expired invite code. Invite codes expire 7 days after the admin issues them — ask the admin to rotate the code (bottom-right) and send you the fresh one.'); }
+    return 'member';
+  }
+
+  /* ===== Validated adopt =====
+     Cloud data is never copied verbatim into globals. app.js may provide
+     window.mmValidateBook(raw) -> {book, dropped, errors}; otherwise the
+     fallback below sanitizes types/enums. The full new state is built
+     first and assigned in one go — a bad doc can never half-adopt. */
+  const BIZ_TYPES = ['trading', 'service', 'manufacturing'];
+  const str = (v, n) => String(v == null ? '' : v).slice(0, n);
+  function fallbackValidateBook(raw) {
+    if (!raw || typeof raw !== 'object') return { book: null, dropped: 1, errors: ['book is not an object'] };
+    let dropped = 0;
+    const ci = (raw.companyInfo && typeof raw.companyInfo === 'object')
+      ? { name: str(raw.companyInfo.name, 200), tagline: str(raw.companyInfo.tagline, 400) }
+      : (dropped++, { name: str(typeof companyInfo !== 'undefined' && companyInfo.name, 200), tagline: '' });
+    const seen = new Set();
+    const accs = [];
+    arr(raw.accounts).forEach(a => {
+      if (!a || typeof a !== 'object' || !str(a.code, 32) || !str(a.name, 200) || seen.has(str(a.code, 32))) { dropped++; return; }
+      seen.add(str(a.code, 32));
+      accs.push({ code: str(a.code, 32), name: str(a.name, 200),
+        category: ['Assets', 'Liabilities', 'Equity', 'Revenue', 'Expenses'].includes(a.category) ? a.category : 'Assets',
+        subCategory: str(a.subCategory, 80),
+        normalBalance: a.normalBalance === 'Credit' ? 'Credit' : 'Debit',
+        statement: a.statement === 'Income Statement' ? 'Income Statement' : 'Balance Sheet' });
+    });
+    const ents = [];
+    arr(raw.entries).forEach(en => {
+      if (!en || typeof en !== 'object') { dropped++; return; }
+      const lines = [];
+      arr(en.lines).forEach(l => {
+        if (!l || typeof l !== 'object' || !str(l.accountCode, 32)) { dropped++; return; }
+        const debit = Number(l.debit), credit = Number(l.credit);
+        if (!isFinite(debit) || !isFinite(credit) || debit < 0 || credit < 0) { dropped++; return; }
+        lines.push({ accountCode: str(l.accountCode, 32), debit, credit, note: str(l.note, 300) });
+      });
+      if (!lines.length) { dropped++; return; }
+      ents.push({ id: str(en.id, 64), date: str(en.date, 32), description: str(en.description, 500), lines });
+    });
+    return { book: { companyInfo: ci, accounts: accs, entries: ents }, dropped, errors: [] };
+  }
+  function validateBook(raw) {
+    if (typeof window.mmValidateBook === 'function') {
+      try {
+        const r = window.mmValidateBook(raw);
+        if (r && r.book && typeof r.book === 'object') {
+          const b = r.book;
+          return { dropped: Number(r.dropped) || 0, errors: r.errors || [], book: {
+            companyInfo: (b.companyInfo && typeof b.companyInfo === 'object')
+              ? { name: str(b.companyInfo.name, 200), tagline: str(b.companyInfo.tagline, 400) }
+              : { name: '', tagline: '' },
+            accounts: arr(b.accounts),
+            entries: arr(b.entries).map(en => ({ id: str(en && en.id, 64), date: str(en && en.date, 32),
+              description: str(en && en.description, 500),
+              lines: arr(en && en.lines).map(l => ({ accountCode: str(l && l.accountCode, 32),
+                debit: Number(l && l.debit) || 0, credit: Number(l && l.credit) || 0, note: str(l && l.note, 300) })) }))
+          } };
+        }
+        return { book: null, dropped: (r && Number(r.dropped)) || 1, errors: (r && r.errors) || ['invalid book'] };
+      } catch (e) {
+        console.error('mmValidateBook threw; using fallback validator', e);
+        return fallbackValidateBook(raw);
+      }
+    }
+    return fallbackValidateBook(raw);
+  }
+  function adopt(d) {
+    if (!d || typeof d !== 'object') return false;
+    let dropped = 0;
+    const newType = BIZ_TYPES.includes(d.businessType) ? d.businessType
+      : (dropped++, BIZ_TYPES.includes(businessType) ? businessType : 'trading');
+    const current = validateBook({ companyInfo: d.companyInfo, accounts: d.accounts, entries: d.entries });
+    dropped += current.dropped || 0;
+    if (!current.book) {
+      toast('The saved books were invalid and were NOT loaded (' + dropped +
+        ' bad record(s) quarantined). Your current books were kept.', 'error');
+      return false;
+    }
+    let newBooks = null;
+    if (typeof booksByType !== 'undefined') {
+      newBooks = {};
+      const rawBooks = (d.books && typeof d.books === 'object') ? d.books : {};
+      Object.keys(rawBooks).forEach(k => {
+        if (!BIZ_TYPES.includes(k)) { dropped++; return; } // unknown type: quarantine
+        const r = validateBook(rawBooks[k]);
+        dropped += r.dropped || 0;
+        if (r.book) newBooks[k] = r.book; else dropped++;
+      });
+      if (!newBooks[newType]) newBooks[newType] = JSON.parse(JSON.stringify(current.book));
+    }
+    // Assign the fully-built state in one go.
+    businessType = newType;
+    companyInfo = current.book.companyInfo;
+    accounts = current.book.accounts;
+    entries = current.book.entries;
+    if (newBooks) booksByType = newBooks;
+    if (dropped) toast(dropped + ' invalid record(s) from the cloud were quarantined and not loaded.', 'error');
+    return true;
+  }
+
+  /* ===== Version-checked sync (HIGH2/3/4) =====
+     Every push is a transaction: it commits only if the cloud doc is still
+     at baseVersion (the version this client last saw). On mismatch nothing
+     is overwritten — the user explicitly chooses reload-latest vs
+     force-overwrite. updatedAt is a server timestamp; version, not any
+     device clock, decides what is newer. */
+  // A just-verified (or deleted-and-recreated) account can hold an ID token
+  // whose email_verified claim is still false/stale, so the strict rules deny
+  // the first write even though the user object says verified. That is a
+  // token problem, not a rules problem: force-refresh the token and retry
+  // the write once before bothering the user. Rules stay exactly as strict.
+  const isPermissionDenied = e => !!e && (e.code === 'PERMISSION_DENIED'
+    || /permission[_ ]denied/i.test(String(e.code || '') + ' ' + String(e.message || '')));
+  // Diagnosable failure: keep the real Firebase code + message in the toast
+  // (and full error in console) so a screenshot tells us which cause it was —
+  // stale email_verified claim, uid/path mismatch, or a rejected payload.
+  const saveFailed = (e, hint) => {
+    console.error('Money Mind cloud save failed', e);
+    const code = e && e.code ? '[' + e.code + '] ' : '';
+    const msg = (e && e.message) || String(e);
+    toast('Cloud save failed ' + code + msg + (hint ? ' ' + hint : ''), 'error');
+  };
+  const isDirty = () => !!(window.mmDirty || pushPending || pushInFlight);
+  function persistLocalCache() {
+    try {
+      if (typeof STORAGE_KEYS === 'undefined') return;
+      localStorage.setItem(STORAGE_KEYS.BIZ_TYPE, businessType);
+      localStorage.setItem(STORAGE_KEYS.COMPANY, JSON.stringify(companyInfo));
+      localStorage.setItem(STORAGE_KEYS.ACCOUNTS, JSON.stringify(accounts));
+      localStorage.setItem(STORAGE_KEYS.ENTRIES, JSON.stringify(entries));
+      if (typeof booksByType !== 'undefined') localStorage.setItem(STORAGE_KEYS.BOOKS, JSON.stringify(booksByType));
+      const suf = STORAGE_KEYS.ENTRIES && STORAGE_KEYS.ENTRIES.includes('@')
+        ? '@' + STORAGE_KEYS.ENTRIES.split('@').slice(1).join('@') : '';
+      localStorage.setItem('mm_last_save' + suf, String(baseUpdatedAt || Date.now()));
+    } catch (e) {}
+  }
+  function adoptRemote(d) {
+    const ok = adopt(d);
+    setBase(verOf(d), d.updatedAt || 0, d.by || '');
+    pendingRemote = null;
+    if (!ok) return false; // invalid remote quarantined; local books kept, base advanced so we don't loop
+    persistLocalCache();
+    if (typeof applyCompanyInfoToUI === 'function') applyCompanyInfoToUI();
+    if (typeof updateBusinessTemplateButtons === 'function') updateBusinessTemplateButtons();
+    if (typeof refreshAllViews === 'function') refreshAllViews();
+    // Rebuild journal account dropdowns for the adopted chart of accounts.
+    if (typeof window.mmRebuildJournal === 'function') window.mmRebuildJournal();
+    else if (typeof initJournalFormLines === 'function') initJournalFormLines();
+    mirror();
+    return true;
+  }
+  function processRemote(d) {
+    if (!d || typeof d !== 'object') return;
+    const v = verOf(d);
+    if (d.by === me) { if (v > baseVersion) setBase(v, d.updatedAt || 0, d.by); return; } // own echo
+    if (pendingRemote && v === verOf(pendingRemote) && (d.updatedAt || 0) === (pendingRemote.updatedAt || 0)) return; // already handling
+    // Compare version first, then updatedAt/by — never blind-skip an event
+    // (the old code dropped the first live event whatever it contained).
+    const isNewer = v > baseVersion ||
+      (v === baseVersion && ((d.updatedAt || 0) !== baseUpdatedAt || (d.by || '') !== baseBy));
+    if (!isNewer) return; // duplicate or stale
+    if (isDirty()) {
+      // Unsaved local edits: never adopt over them. Stash the remote, push
+      // local first (version-checked); a mismatch goes to the conflict flow.
+      pendingRemote = d;
+      toast('A newer version was saved elsewhere. Saving your changes first…', 'info');
+      flushPush();
+      return;
+    }
+    if (adoptRemote(d)) toast('Updated from another device.', 'info');
+  }
+  function queueConflict(remote) {
+    const run = () => handleConflict(remote, 0);
+    pushChain = pushChain.then(run, run);
+    return pushChain;
+  }
+  async function handleConflict(remote, depth) {
+    if (!remote) {
+      toast('Cloud save conflict: the saved books changed or were removed elsewhere. Your changes are kept on this device, unsaved.', 'error');
+      return 'kept';
+    }
+    if (verOf(remote) === snoozedVersion) {
+      toast('Still unsaved: a newer version (v' + verOf(remote) + ') exists elsewhere. Resolve the conflict to save.', 'error',
+        { label: 'Resolve', onClick: () => { snoozedVersion = null; queueConflict(remote); } });
+      return 'kept';
+    }
+    toast('Save conflict: someone else saved a newer version. Nothing was overwritten.', 'error');
+    const reload = confirm('Save conflict: someone else saved a newer version (version ' + verOf(remote) +
+      ') while you were editing. Nothing has been overwritten yet.\n\n' +
+      'OK = Reload the latest saved version and DISCARD your unsaved local changes.\n' +
+      'Cancel = Keep your local changes and choose whether to force-overwrite.');
+    if (reload) {
+      window.mmDirty = false;
+      snoozedVersion = null;
+      consumedGen = requestGen;
+      adoptRemote(remote);
+      toast('Reloaded the latest saved version.', 'info');
+      return 'reloaded';
+    }
+    const force = confirm('Force overwrite?\n\n' +
+      'OK = Overwrite the newer saved version with your local books. Their changes will be lost.\n' +
+      'Cancel = Keep both for now: your changes stay on this device, unsaved, until you resolve this.');
+    if (force) {
+      snoozedVersion = null;
+      setBase(verOf(remote), remote.updatedAt || 0, remote.by || '');
+      if (depth >= 3) { toast('Repeated conflicts — please reload the page and try again.', 'error'); return 'kept'; }
+      return attemptPush(depth + 1, false);
+    }
+    pendingRemote = remote;
+    snoozedVersion = verOf(remote);
+    consumedGen = requestGen;
+    toast('Your changes are kept on this device but NOT saved to the cloud yet.', 'error',
+      { label: 'Resolve', onClick: () => { snoozedVersion = null; queueConflict(remote); } });
+    return 'kept';
+  }
+  async function attemptPush(depth, retried) {
+    // Never write through a ref opened for a previous account (deleted /
+    // switched user in the same page): enter() reloads on uid change.
+    const cur = auth && auth.currentUser;
+    if (cur && enteredUid && cur.uid !== enteredUid) return 'skipped';
+    let snapshot;
+    try { snapshot = cleanDoc(); }
+    catch (e) { saveFailed(e); return 'failed'; }
+    const snapPrint = fingerprint(snapshot);
+    const base = baseVersion || 0;
+    let result;
+    try {
+      result = await ref.transaction(current => {
+        const cv = current ? verOf(current) : 0;
+        if (cv !== base) return; // abort: cloud moved since we last saw it
+        if (!current && base !== 0) return; // doc vanished under us
+        return { ...snapshot, version: base + 1, updatedAt: SV() };
+      });
+    } catch (e) {
+      if (isPermissionDenied(e) && !retried && cur && typeof cur.getIdToken === 'function') {
+        try {
+          await cur.getIdToken(true); // pick up email_verified / fresh claims
+          if (!auth.currentUser || auth.currentUser.uid !== cur.uid) return 'skipped';
+          return attemptPush(depth, true); // rebuilt payload, latest edits
+        } catch (e2) {
+          saveFailed(e2, 'Your email shows verified, but the database token may still be stale: wait a moment and make any small edit to save again; if it keeps failing, sign out and back in.');
+          return 'failed';
+        }
+      }
+      saveFailed(e); // mmDirty stays set: the edit is not lost, next save/flush retries
+      return 'failed';
+    }
+    if (!result.committed) {
+      return handleConflict(result.snapshot && result.snapshot.val(), depth);
+    }
+    const saved = (result.snapshot && result.snapshot.val()) || {};
+    setBase(base + 1, saved.updatedAt || Date.now(), me);
+    snoozedVersion = null;
+    if (pendingRemote && verOf(pendingRemote) <= base + 1) pendingRemote = null;
+    consumedGen = requestGen;
+    let nowPrint = null;
+    try { nowPrint = fingerprint(cleanDoc()); } catch (e) {}
+    if (nowPrint === snapPrint) {
+      window.mmDirty = false; // clear ONLY on successful push of exactly this state
+    } else {
+      window.pushToCloud(); // edited while pushing: save the newer state too
+    }
+    mirror(snapshot, base + 1); // QR visitors follow the committed version
+    return 'saved';
+  }
+  function pushNow() {
+    const run = async () => {
+      if (requestGen === consumedGen) return 'skipped'; // already saved / resolved
+      consumedGen = requestGen;
+      pushInFlight = true;
+      try { return await attemptPush(0, false); }
+      finally { pushInFlight = false; }
+    };
+    const p = pushChain.then(run, run);
+    pushChain = p.catch(() => {});
+    return p;
+  }
+  function flushPush() {
+    if (!ref || isDash) return;
+    if (!(window.mmDirty || pushPending)) return;
+    clearTimeout(pushTimer);
+    if (pushPending) { pushPending = false; pushNow(); }
+    else if (!pushInFlight) { requestGen++; pushNow(); } // retry a failed push now
+  }
+  window.pushToCloud = function () {
+    if (!ref || isDash) return;
+    requestGen++;
+    pushPending = true;
+    clearTimeout(pushTimer);
+    // Mirror to QR visitors independently of the main push: if the push
+    // fails or conflicts, visitors still follow edits/type switches, and
+    // adoptRemote re-mirrors if the user reloads the latest version.
+    mirror();
+    pushTimer = setTimeout(() => { pushPending = false; pushNow(); }, 400);
+  };
+  window.addEventListener('online', flushPush);
+  // Flush a pending push when the tab is hidden/closed instead of losing
+  // the debounce window (local cache + version arbitration cover the rest).
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flushPush(); });
+  window.addEventListener('beforeunload', flushPush);
+  window.addEventListener('pagehide', flushPush);
+
+  // Idempotent entry: the verify-email handler and onAuthStateChanged can both
+  // call enter() for the same user; the second call must be a no-op. A different
+  // uid without a reload (sign-out normally reloads) reloads for a clean state.
+  async function enter(u) {
+    if (enteredUid === u.uid) return;
+    if (enteredUid) { location.reload(); return; }
+    enteredUid = u.uid;
+    try { await enterOnce(u); }
+    catch (e) { enteredUid = null; throw e; } // allow retry after a failed join
+  }
+
+  async function enterOnce(u) {
+    // Once per enter, before the first read/write (join + first save): if the
+    // account was just verified — or deleted and recreated with the same
+    // email — the cached token can still carry email_verified=false and the
+    // strict rules deny everything. Force a fresh token so the database sees
+    // the verified claim. Best-effort: pushToCloud also retries once on
+    // PERMISSION_DENIED, so a failed refresh here must not block entry.
+    if (u.emailVerified && typeof u.getIdToken === 'function') {
+      try { await u.getIdToken(true); } catch (e) {}
+    }
+    if (ED !== 'company') sessionStorage.removeItem('mm_code'); // no invite code in multi; drop any leftover
+    const role = ED === 'company' ? await join(u) : '';
+    sessionStorage.removeItem('mm_code');
+    ref = db.ref(ED === 'company' ? 'company/data' : 'users/' + u.uid + '/data');
+    bar(u, role);
+    hpSeed(); hpWatch(); // honeypot: seed decoy bait if absent; admin sees trap alerts
+
+    if (isDash) { // read-only live view of the signed-in user's own books
+      ref.on('value', s => {
+        const d = s.val();
+        if (d) { adopt(d); setBase(verOf(d), d.updatedAt || 0, d.by || ''); applyCompanyInfoToUI(); }
+        renderLiveDashboard();
+      });
+      $('mm-auth').style.display = 'none';
+      return;
+    }
+
+    // Local cache is separated per user so nobody sees another user's books on a shared computer.
+    const orig = { ...BASE_STORAGE_KEYS };
+    Object.keys(STORAGE_KEYS).forEach(k => { STORAGE_KEYS[k] = BASE_STORAGE_KEYS[k] + '@' + u.uid; });
+    const snap = (await ref.once('value')).val();
+    if (!snap && ED === 'multi' && localStorage.getItem(orig.ENTRIES) && confirm('Import the books already saved in this browser into your new account?')) {
+      Object.keys(orig).forEach(k => { const v = localStorage.getItem(orig[k]); if (v !== null) localStorage.setItem(STORAGE_KEYS[k], v); });
+    }
+    loadSystemData();
+    // Last-save stamp is per user (app.js saveSystemData writes the same key).
+    // Migrate the old global stamp once, then remove it so another user on this
+    // browser cannot inherit it.
+    const lastSaveKey = 'mm_last_save@' + u.uid;
+    let localSaveAt = Number(localStorage.getItem(lastSaveKey)) || 0;
+    // Migrate the legacy global stamp only when this uid actually has local
+    // books it could belong to. A brand-new uid (e.g. account deleted and
+    // recreated with the same email) must not inherit a previous account's
+    // stamp and have its empty cache treated as newer than the cloud.
+    if (!localSaveAt && localStorage.getItem(STORAGE_KEYS.ENTRIES) !== null) {
+      localSaveAt = Number(localStorage.getItem('mm_last_save')) || 0;
+      if (localSaveAt) {
+        try { localStorage.setItem(lastSaveKey, String(localSaveAt)); localStorage.removeItem('mm_last_save'); } catch (e) {}
+      }
+    }
+    /* Load arbitration by VERSION, not device clocks (HIGH4):
+       storedBase = cloud version this browser last saw. If the cloud is
+       still at storedBase, a newer local stamp means offline edits on top
+       of exactly this cloud doc -> push them (version-checked).
+       If the cloud moved past storedBase AND local also changed, both
+       sides changed -> conflict dialog, neither silently wins.
+       Legacy/first-v3 load (no storedBase): the stamp is only a tiebreak
+       hint, and the push is still version-checked against the snapshot. */
+    const snapVer = verOf(snap);
+    let storedBase = null;
+    try {
+      const sb = localStorage.getItem('mm_base_version@' + u.uid);
+      if (sb !== null && sb !== '' && isFinite(Number(sb))) storedBase = Number(sb);
+    } catch (e) {}
+    const localStampNewer = !!(snap && localSaveAt > (snap.updatedAt || 0) + 1000);
+    let localNewer = false, bothChanged = false;
+    if (snap && storedBase !== null && snapVer === storedBase) localNewer = localStampNewer;
+    else if (snap && storedBase !== null && snapVer > storedBase) bothChanged = localStampNewer;
+    else if (snap) localNewer = localStampNewer;
+    // Safety net (initial load only): never let empty/default local books
+    // overwrite a cloud snapshot that has real entries, however new the local
+    // stamp claims to be. User actions after load (incl. deleting every entry)
+    // still save normally via saveSystemData/pushToCloud.
+    if (snap && (localNewer || bothChanged) && arr(snap.entries).length) {
+      const rawLocal = localStorage.getItem(STORAGE_KEYS.ENTRIES);
+      let localCount = null;
+      try { const parsed = rawLocal ? JSON.parse(rawLocal) : null; localCount = Array.isArray(parsed) ? parsed.length : null; } catch (e) {}
+      const isDefaultDemo = typeof DEFAULT_ENTRIES !== 'undefined' && Array.isArray(entries)
+        && entries.length === DEFAULT_ENTRIES.length
+        && entries.every((en, i) => en.id === DEFAULT_ENTRIES[i].id && en.description === DEFAULT_ENTRIES[i].description);
+      if (!rawLocal || localCount === 0 || isDefaultDemo) { localNewer = false; bothChanged = false; }
+    }
+    if (snap && !localNewer && !bothChanged) {
+      adopt(snap);
+      setBase(snapVer, snap.updatedAt || 0, snap.by || '');
+      window.mmDirty = false;
+    } else if (bothChanged) {
+      // Keep local visible, base deliberately stale so any push aborts
+      // into the conflict flow instead of overwriting the newer cloud doc.
+      setBase(storedBase, snap.updatedAt || 0, snap.by || '');
+      window.mmDirty = true;
+      pendingRemote = snap;
+    } else if (snap && localNewer) {
+      setBase(snapVer, snap.updatedAt || 0, snap.by || '');
+    } else if (!snap) {
+      setBase(0, 0, '');
+      if (!localStorage.getItem(STORAGE_KEYS.ENTRIES)) entries = []; // fresh account: standard chart of accounts, no demo entries
+    }
+    applyCompanyInfoToUI();
+    updateBusinessTemplateButtons();
+    $('entry-date').value = (typeof localToday === 'function') ? localToday() : new Date().toISOString().slice(0, 10);
+    initJournalFormLines();
+    refreshAllViews();
+    $('qr-url-input').value = getDefaultDashboardUrl();
+    applyReadOnlyDashboardMode();
+    if (!snap || localNewer) saveSystemData(); // push local edits that never reached the cloud (refresh/airplane mid-save)
+
+    // Live updates from the same account on another device, or colleagues.
+    // processRemote compares version/updatedAt/by (incl. the first event)
+    // and defers adoption while local edits are unsaved.
+    ref.on('value', s => processRemote(s.val()));
+    if (bothChanged) setTimeout(() => { if (pendingRemote === snap) queueConflict(snap); }, 0);
+    $('mm-auth').style.display = 'none';
+  }
+
+  function dash() { // public read-only view: only the link's token is needed, no login
+    const tok = (new URLSearchParams(location.hash.slice(1)).get('d') || '').replace(/[^a-z0-9]/g, '');
+    const r = db.ref('shared/' + tok);
+    let timer = null;
+    const lock = () => { r.off(); clearInterval(timer); lockDashboard(); };
+    if (!tok) return lock();
+    r.on('value', s => {
+      const d = s.val();
+      if (!d || Date.now() > d.expiresAt) return lock();
+      clearInterval(timer);
+      timer = setInterval(() => { if (Date.now() > d.expiresAt) lock(); }, 1000);
+      adopt(d); setBase(verOf(d), d.updatedAt || 0, d.by || ''); applyCompanyInfoToUI(); renderLiveDashboard();
+    }, lock);
+  }
+
+  // Enter failure must NEVER silently sign out: that turned any read/join
+  // denial (e.g. stale email_verified token on a recreated account) into an
+  // unexplained sign-in loop. Stay signed in, show the real code + message,
+  // and let the user retry (fresh token) or log out by choice.
+  function enterError(u, e) {
+    console.error('Money Mind enter failed', e);
+    failedUid = u.uid;
+    enteredUid = null;
+    view(`<div class="mm-auth-split"><aside class="mm-auth-aside mm-ruled-dark"><svg class="mm-mark mm-mark-lg" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#0E5B45"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#B98A2F"/></svg><div class="mm-auth-word">Money Mind</div><div class="mm-auth-est">Ledger \u00b7 Est. 2026</div><p class="mm-auth-line">Every debit has its credit.<br>Every book, balanced.</p><div class="mm-auth-folio">Dr&nbsp;&nbsp;\u00b7&nbsp;&nbsp;Cr</div></aside>
+    <div class="mm-auth-card space-y-3">
+      <div class="mm-auth-lockup"><svg class="mm-mark" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#0E5B45"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#B98A2F"/></svg><div><div class="mm-auth-lockup-word">Money Mind</div><div class="eyebrow">Signed in</div></div></div>
+      <h2 class="mm-auth-title">Couldn't load your books</h2>
+      <p class="mm-auth-sub">You are signed in as <b id="mm-ee"></b>, but loading your books failed. You have NOT been signed out and no data was changed. This can happen right after verifying or recreating an account, while the login token still carries old claims. Retry usually fixes it.</p>
+      <div id="mm-em" class="text-xs font-bold text-rose-600" role="alert"></div>
+      <button id="mm-retry" class="mm-auth-btn">Retry</button>
+      <button id="mm-eo" class="mm-auth-link">Log out</button>
+    </div></div>`);
+    $('mm-ee').textContent = u.email || '';
+    const code = e && e.code ? '[' + e.code + '] ' : '';
+    $('mm-em').textContent = code + ((e && e.message) || String(e) || 'Access denied.');
+    $('mm-eo').onclick = async () => { wipe(); await auth.signOut(); location.reload(); };
+    $('mm-retry').onclick = async () => {
+      const b = $('mm-retry'); b.disabled = true; b.textContent = 'Retrying...';
+      failedUid = null; enteredUid = null; // reset guard so enter() runs again
+      try { if (typeof u.getIdToken === 'function') await u.getIdToken(true); } catch (e2) {}
+      view('<div class="mm-loading"><div>Loading your books</div><div class="mm-loading-bar"></div></div>');
+      try { await enter(u); } catch (e3) { enterError(u, e3); }
+    };
+  }
+
+  function verifyView(u) {
+    view(`<div class="mm-auth-split"><aside class="mm-auth-aside mm-ruled-dark"><svg class="mm-mark mm-mark-lg" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#0E5B45"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#B98A2F"/></svg><div class="mm-auth-word">Money Mind</div><div class="mm-auth-est">Ledger · Est. 2026</div><p class="mm-auth-line">Every debit has its credit.<br>Every book, balanced.</p><div class="mm-auth-folio">Dr&nbsp;&nbsp;·&nbsp;&nbsp;Cr</div></aside>
+    <div class="mm-auth-card space-y-3">
+      <div class="mm-auth-lockup"><svg class="mm-mark" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#0E5B45"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#B98A2F"/></svg><div><div class="mm-auth-lockup-word">Money Mind</div><div class="eyebrow">One more step</div></div></div>
+      <h2 class="mm-auth-title">Verify your email</h2>
+      <p class="mm-auth-sub">We sent a verification link to <b id="mm-ve"></b>. Click it, then come back here. Check spam too.</p>
+      <div id="mm-m" class="text-xs font-bold text-rose-600"></div>
+      <button id="mm-v" class="mm-auth-btn">I verified - continue</button>
+      <button id="mm-vr" class="mm-auth-btn-ghost">Resend verification email</button>
+      <button id="mm-vo" class="mm-auth-link">Log out</button>
+    </div></div>`);
+    $('mm-ve').textContent = u.email;
+    const msg = (t, ok) => { $('mm-m').className = 'text-xs font-bold ' + (ok ? 'text-pine-600' : 'text-rose-600'); $('mm-m').textContent = t; };
+    const send = () => u.sendEmailVerification()
+      .then(() => msg('Verification email sent to ' + u.email, true))
+      .catch(e => msg(e.code === 'auth/too-many-requests' ? 'Too many emails sent - wait a bit, then resend.' : e.message));
+    send();
+    $('mm-vr').onclick = send;
+    $('mm-vo').onclick = async () => { wipe(); await auth.signOut(); location.reload(); };
+    $('mm-v').onclick = async () => {
+      await u.reload();
+      if (!u.emailVerified) { msg('Not verified yet - click the link in the email first.'); return; }
+      await u.getIdToken(true); // refresh token so the database sees email_verified
+      view('<div class="mm-loading"><svg class="mm-mark mm-mark-pulse" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#0E5B45"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#B98A2F"/></svg><div>Loading your books</div><div class="mm-loading-bar"></div></div>');
+      try { await enter(u); } catch (e) { enterError(u, e); }
+    };
+  }
+
+  if (isDash) return dash();
+  auth.onAuthStateChanged(async u => {
+    if (!u) { if (!failedUid) login(); return; }
+    if (failedUid === u.uid) return; // error view is up; token refresh must not loop/overwrite it
+    if (enteredUid === u.uid) return; // already in; don't flash loading over the app
+    if (!u.emailVerified) { verifyView(u); return; }
+    view('<div class="mm-loading"><svg class="mm-mark mm-mark-pulse" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#0E5B45"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#B98A2F"/></svg><div>Loading your books</div><div class="mm-loading-bar"></div></div>');
+    try { await enter(u); } catch (e) { enterError(u, e); }
+  });
+})();

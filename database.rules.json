@@ -1,0 +1,1147 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "users": {
+      "$uid": {
+        ".read": "auth != null && auth.token.email_verified === true && auth.uid === $uid",
+        "data": {
+          ".write": "auth != null && auth.token.email_verified === true && auth.uid === $uid && newData.exists()",
+          ".validate": "newData.hasChildren(['businessType', 'companyInfo', 'version', 'updatedAt', 'by'])",
+          "businessType": {
+            ".validate": "newData.isString() && (newData.val() === 'trading' || newData.val() === 'service' || newData.val() === 'manufacturing')"
+          },
+          "companyInfo": {
+            ".validate": "newData.hasChildren(['name'])",
+            "name": {
+              ".validate": "newData.isString() && newData.val().length <= 200"
+            },
+            "tagline": {
+              ".validate": "newData.isString() && newData.val().length <= 400"
+            },
+            "$other": {
+              ".validate": false
+            }
+          },
+          "accounts": {
+            ".validate": "newData.hasChildren() && newData.numChildren() <= 500",
+            "$i": {
+              ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement'])",
+              "code": {
+                ".validate": "newData.isString() && newData.val().length <= 32 && newData.val().length >= 1"
+              },
+              "name": {
+                ".validate": "newData.isString() && newData.val().length <= 200 && newData.val().length >= 1"
+              },
+              "category": {
+                ".validate": "newData.isString() && (newData.val() === 'Assets' || newData.val() === 'Liabilities' || newData.val() === 'Equity' || newData.val() === 'Revenue' || newData.val() === 'Expenses')"
+              },
+              "subCategory": {
+                ".validate": "newData.isString() && newData.val().length <= 80"
+              },
+              "normalBalance": {
+                ".validate": "newData.isString() && (newData.val() === 'Debit' || newData.val() === 'Credit')"
+              },
+              "statement": {
+                ".validate": "newData.isString() && (newData.val() === 'Balance Sheet' || newData.val() === 'Income Statement')"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "entries": {
+            ".validate": "newData.hasChildren() && newData.numChildren() <= 10000",
+            "$i": {
+              ".validate": "newData.hasChildren(['id', 'date', 'description', 'lines'])",
+              "id": {
+                ".validate": "newData.isString() && newData.val().length <= 64"
+              },
+              "date": {
+                ".validate": "newData.isString() && newData.val().length <= 32 && newData.val().length >= 4"
+              },
+              "description": {
+                ".validate": "newData.isString() && newData.val().length <= 500"
+              },
+              "lines": {
+                ".validate": "newData.hasChildren() && newData.numChildren() <= 100",
+                "$j": {
+                  ".validate": "newData.hasChildren(['accountCode', 'debit', 'credit'])",
+                  "accountCode": {
+                    ".validate": "newData.isString() && newData.val().length <= 32 && newData.val().length >= 1"
+                  },
+                  "debit": {
+                    ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000000"
+                  },
+                  "credit": {
+                    ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000000"
+                  },
+                  "note": {
+                    ".validate": "newData.isString() && newData.val().length <= 300"
+                  },
+                  "$other": {
+                    ".validate": false
+                  }
+                }
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "books": {
+            ".validate": "newData.hasChildren() && newData.numChildren() <= 3",
+            "trading": {
+              ".validate": "newData.hasChildren(['companyInfo'])",
+              "companyInfo": {
+                ".validate": "newData.hasChildren(['name'])",
+                "name": {
+                  ".validate": "newData.isString() && newData.val().length <= 200"
+                },
+                "tagline": {
+                  ".validate": "newData.isString() && newData.val().length <= 400"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              },
+              "accounts": {
+                ".validate": "newData.hasChildren() && newData.numChildren() <= 500",
+                "$i": {
+                  ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement'])",
+                  "code": {
+                    ".validate": "newData.isString() && newData.val().length <= 32 && newData.val().length >= 1"
+                  },
+                  "name": {
+                    ".validate": "newData.isString() && newData.val().length <= 200 && newData.val().length >= 1"
+                  },
+                  "category": {
+                    ".validate": "newData.isString() && (newData.val() === 'Assets' || newData.val() === 'Liabilities' || newData.val() === 'Equity' || newData.val() === 'Revenue' || newData.val() === 'Expenses')"
+                  },
+                  "subCategory": {
+                    ".validate": "newData.isString() && newData.val().length <= 80"
+                  },
+                  "normalBalance": {
+                    ".validate": "newData.isString() && (newData.val() === 'Debit' || newData.val() === 'Credit')"
+                  },
+                  "statement": {
+                    ".validate": "newData.isString() && (newData.val() === 'Balance Sheet' || newData.val() === 'Income Statement')"
+                  },
+                  "$other": {
+                    ".validate": false
+                  }
+                }
+              },
+              "entries": {
+                ".validate": "newData.hasChildren() && newData.numChildren() <= 10000",
+                "$i": {
+                  ".validate": "newData.hasChildren(['id', 'date', 'description', 'lines'])",
+                  "id": {
+                    ".validate": "newData.isString() && newData.val().length <= 64"
+                  },
+                  "date": {
+                    ".validate": "newData.isString() && newData.val().length <= 32 && newData.val().length >= 4"
+                  },
+                  "description": {
+                    ".validate": "newData.isString() && newData.val().length <= 500"
+                  },
+                  "lines": {
+                    ".validate": "newData.hasChildren() && newData.numChildren() <= 100",
+                    "$j": {
+                      ".validate": "newData.hasChildren(['accountCode', 'debit', 'credit'])",
+                      "accountCode": {
+                        ".validate": "newData.isString() && newData.val().length <= 32 && newData.val().length >= 1"
+                      },
+                      "debit": {
+                        ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000000"
+                      },
+                      "credit": {
+                        ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000000"
+                      },
+                      "note": {
+                        ".validate": "newData.isString() && newData.val().length <= 300"
+                      },
+                      "$other": {
+                        ".validate": false
+                      }
+                    }
+                  },
+                  "$other": {
+                    ".validate": false
+                  }
+                }
+              },
+              "$other": {
+                ".validate": false
+              }
+            },
+            "service": {
+              ".validate": "newData.hasChildren(['companyInfo'])",
+              "companyInfo": {
+                ".validate": "newData.hasChildren(['name'])",
+                "name": {
+                  ".validate": "newData.isString() && newData.val().length <= 200"
+                },
+                "tagline": {
+                  ".validate": "newData.isString() && newData.val().length <= 400"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              },
+              "accounts": {
+                ".validate": "newData.hasChildren() && newData.numChildren() <= 500",
+                "$i": {
+                  ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement'])",
+                  "code": {
+                    ".validate": "newData.isString() && newData.val().length <= 32 && newData.val().length >= 1"
+                  },
+                  "name": {
+                    ".validate": "newData.isString() && newData.val().length <= 200 && newData.val().length >= 1"
+                  },
+                  "category": {
+                    ".validate": "newData.isString() && (newData.val() === 'Assets' || newData.val() === 'Liabilities' || newData.val() === 'Equity' || newData.val() === 'Revenue' || newData.val() === 'Expenses')"
+                  },
+                  "subCategory": {
+                    ".validate": "newData.isString() && newData.val().length <= 80"
+                  },
+                  "normalBalance": {
+                    ".validate": "newData.isString() && (newData.val() === 'Debit' || newData.val() === 'Credit')"
+                  },
+                  "statement": {
+                    ".validate": "newData.isString() && (newData.val() === 'Balance Sheet' || newData.val() === 'Income Statement')"
+                  },
+                  "$other": {
+                    ".validate": false
+                  }
+                }
+              },
+              "entries": {
+                ".validate": "newData.hasChildren() && newData.numChildren() <= 10000",
+                "$i": {
+                  ".validate": "newData.hasChildren(['id', 'date', 'description', 'lines'])",
+                  "id": {
+                    ".validate": "newData.isString() && newData.val().length <= 64"
+                  },
+                  "date": {
+                    ".validate": "newData.isString() && newData.val().length <= 32 && newData.val().length >= 4"
+                  },
+                  "description": {
+                    ".validate": "newData.isString() && newData.val().length <= 500"
+                  },
+                  "lines": {
+                    ".validate": "newData.hasChildren() && newData.numChildren() <= 100",
+                    "$j": {
+                      ".validate": "newData.hasChildren(['accountCode', 'debit', 'credit'])",
+                      "accountCode": {
+                        ".validate": "newData.isString() && newData.val().length <= 32 && newData.val().length >= 1"
+                      },
+                      "debit": {
+                        ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000000"
+                      },
+                      "credit": {
+                        ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000000"
+                      },
+                      "note": {
+                        ".validate": "newData.isString() && newData.val().length <= 300"
+                      },
+                      "$other": {
+                        ".validate": false
+                      }
+                    }
+                  },
+                  "$other": {
+                    ".validate": false
+                  }
+                }
+              },
+              "$other": {
+                ".validate": false
+              }
+            },
+            "manufacturing": {
+              ".validate": "newData.hasChildren(['companyInfo'])",
+              "companyInfo": {
+                ".validate": "newData.hasChildren(['name'])",
+                "name": {
+                  ".validate": "newData.isString() && newData.val().length <= 200"
+                },
+                "tagline": {
+                  ".validate": "newData.isString() && newData.val().length <= 400"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              },
+              "accounts": {
+                ".validate": "newData.hasChildren() && newData.numChildren() <= 500",
+                "$i": {
+                  ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement'])",
+                  "code": {
+                    ".validate": "newData.isString() && newData.val().length <= 32 && newData.val().length >= 1"
+                  },
+                  "name": {
+                    ".validate": "newData.isString() && newData.val().length <= 200 && newData.val().length >= 1"
+                  },
+                  "category": {
+                    ".validate": "newData.isString() && (newData.val() === 'Assets' || newData.val() === 'Liabilities' || newData.val() === 'Equity' || newData.val() === 'Revenue' || newData.val() === 'Expenses')"
+                  },
+                  "subCategory": {
+                    ".validate": "newData.isString() && newData.val().length <= 80"
+                  },
+                  "normalBalance": {
+                    ".validate": "newData.isString() && (newData.val() === 'Debit' || newData.val() === 'Credit')"
+                  },
+                  "statement": {
+                    ".validate": "newData.isString() && (newData.val() === 'Balance Sheet' || newData.val() === 'Income Statement')"
+                  },
+                  "$other": {
+                    ".validate": false
+                  }
+                }
+              },
+              "entries": {
+                ".validate": "newData.hasChildren() && newData.numChildren() <= 10000",
+                "$i": {
+                  ".validate": "newData.hasChildren(['id', 'date', 'description', 'lines'])",
+                  "id": {
+                    ".validate": "newData.isString() && newData.val().length <= 64"
+                  },
+                  "date": {
+                    ".validate": "newData.isString() && newData.val().length <= 32 && newData.val().length >= 4"
+                  },
+                  "description": {
+                    ".validate": "newData.isString() && newData.val().length <= 500"
+                  },
+                  "lines": {
+                    ".validate": "newData.hasChildren() && newData.numChildren() <= 100",
+                    "$j": {
+                      ".validate": "newData.hasChildren(['accountCode', 'debit', 'credit'])",
+                      "accountCode": {
+                        ".validate": "newData.isString() && newData.val().length <= 32 && newData.val().length >= 1"
+                      },
+                      "debit": {
+                        ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000000"
+                      },
+                      "credit": {
+                        ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000000"
+                      },
+                      "note": {
+                        ".validate": "newData.isString() && newData.val().length <= 300"
+                      },
+                      "$other": {
+                        ".validate": false
+                      }
+                    }
+                  },
+                  "$other": {
+                    ".validate": false
+                  }
+                }
+              },
+              "$other": {
+                ".validate": false
+              }
+            },
+            "$other": {
+              ".validate": false
+            }
+          },
+          "version": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000 && newData.val() % 1 === 0"
+          },
+          "updatedAt": {
+            ".validate": "newData.isNumber() && newData.val() >= 1577836800000 && newData.val() <= now + 300000"
+          },
+          "by": {
+            ".validate": "newData.isString() && newData.val().length <= 64 && newData.val().length >= 1"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      }
+    },
+    "company": {
+      "admin": {
+        ".read": "auth != null && auth.token.email_verified === true && data.val() === auth.uid",
+        ".write": "auth != null && auth.token.email_verified === true && !data.exists() && newData.val() === auth.uid",
+        ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 128"
+      },
+      "inviteCode": {
+        ".read": "auth != null && auth.token.email_verified === true && root.child('company/admin').val() === auth.uid",
+        ".write": "auth != null && auth.token.email_verified === true && root.child('company/admin').val() === auth.uid && newData.exists()",
+        ".validate": "newData.hasChildren(['code', 'createdAt'])",
+        "code": {
+          ".validate": "newData.isString() && newData.val().length <= 32 && newData.val().length >= 6"
+        },
+        "createdAt": {
+          ".validate": "newData.isNumber() && newData.val() >= 1577836800000 && newData.val() <= now + 300000"
+        },
+        "$other": {
+          ".validate": false
+        }
+      },
+      "members": {
+        ".read": "auth != null && auth.token.email_verified === true && root.child('company/admin').val() === auth.uid",
+        "$uid": {
+          ".read": "auth != null && auth.token.email_verified === true && (auth.uid === $uid || root.child('company/admin').val() === auth.uid)",
+          ".write": "auth != null && auth.token.email_verified === true && ((auth.uid === $uid && !data.exists() && ((newData.child('role').val() === 'admin' && root.child('company/admin').val() === auth.uid) || (newData.child('role').val() === 'member' && root.child('company/inviteCode/code').exists() && newData.child('code').val() === root.child('company/inviteCode/code').val() && root.child('company/inviteCode/createdAt').isNumber() && now <= root.child('company/inviteCode/createdAt').val() + 604800000))) || (root.child('company/admin').val() === auth.uid && !newData.exists() && data.child('role').val() !== 'admin'))",
+          ".validate": "newData.hasChildren(['role', 'email', 'at'])",
+          "role": {
+            ".validate": "newData.isString() && (newData.val() === 'admin' || newData.val() === 'member')"
+          },
+          "email": {
+            ".validate": "newData.isString() && newData.val().length <= 254 && newData.val().length >= 1"
+          },
+          "code": {
+            ".validate": "newData.isString() && newData.val().length <= 32"
+          },
+          "at": {
+            ".validate": "newData.isNumber() && newData.val() >= 1577836800000 && newData.val() <= now + 300000"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      },
+      "data": {
+        ".read": "auth != null && auth.token.email_verified === true && root.child('company/members/' + auth.uid).exists()",
+        ".write": "auth != null && auth.token.email_verified === true && (root.child('company/members/' + auth.uid + '/role').val() === 'admin' || root.child('company/members/' + auth.uid + '/role').val() === 'member') && newData.exists()",
+        ".validate": "newData.hasChildren(['businessType', 'companyInfo', 'version', 'updatedAt', 'by'])",
+        "businessType": {
+          ".validate": "newData.isString() && (newData.val() === 'trading' || newData.val() === 'service' || newData.val() === 'manufacturing')"
+        },
+        "companyInfo": {
+          ".validate": "newData.hasChildren(['name'])",
+          "name": {
+            ".validate": "newData.isString() && newData.val().length <= 200"
+          },
+          "tagline": {
+            ".validate": "newData.isString() && newData.val().length <= 400"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "accounts": {
+          ".validate": "newData.hasChildren() && newData.numChildren() <= 500",
+          "$i": {
+            ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement'])",
+            "code": {
+              ".validate": "newData.isString() && newData.val().length <= 32 && newData.val().length >= 1"
+            },
+            "name": {
+              ".validate": "newData.isString() && newData.val().length <= 200 && newData.val().length >= 1"
+            },
+            "category": {
+              ".validate": "newData.isString() && (newData.val() === 'Assets' || newData.val() === 'Liabilities' || newData.val() === 'Equity' || newData.val() === 'Revenue' || newData.val() === 'Expenses')"
+            },
+            "subCategory": {
+              ".validate": "newData.isString() && newData.val().length <= 80"
+            },
+            "normalBalance": {
+              ".validate": "newData.isString() && (newData.val() === 'Debit' || newData.val() === 'Credit')"
+            },
+            "statement": {
+              ".validate": "newData.isString() && (newData.val() === 'Balance Sheet' || newData.val() === 'Income Statement')"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "entries": {
+          ".validate": "newData.hasChildren() && newData.numChildren() <= 10000",
+          "$i": {
+            ".validate": "newData.hasChildren(['id', 'date', 'description', 'lines'])",
+            "id": {
+              ".validate": "newData.isString() && newData.val().length <= 64"
+            },
+            "date": {
+              ".validate": "newData.isString() && newData.val().length <= 32 && newData.val().length >= 4"
+            },
+            "description": {
+              ".validate": "newData.isString() && newData.val().length <= 500"
+            },
+            "lines": {
+              ".validate": "newData.hasChildren() && newData.numChildren() <= 100",
+              "$j": {
+                ".validate": "newData.hasChildren(['accountCode', 'debit', 'credit'])",
+                "accountCode": {
+                  ".validate": "newData.isString() && newData.val().length <= 32 && newData.val().length >= 1"
+                },
+                "debit": {
+                  ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000000"
+                },
+                "credit": {
+                  ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000000"
+                },
+                "note": {
+                  ".validate": "newData.isString() && newData.val().length <= 300"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              }
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "books": {
+          ".validate": "newData.hasChildren() && newData.numChildren() <= 3",
+          "trading": {
+            ".validate": "newData.hasChildren(['companyInfo'])",
+            "companyInfo": {
+              ".validate": "newData.hasChildren(['name'])",
+              "name": {
+                ".validate": "newData.isString() && newData.val().length <= 200"
+              },
+              "tagline": {
+                ".validate": "newData.isString() && newData.val().length <= 400"
+              },
+              "$other": {
+                ".validate": false
+              }
+            },
+            "accounts": {
+              ".validate": "newData.hasChildren() && newData.numChildren() <= 500",
+              "$i": {
+                ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement'])",
+                "code": {
+                  ".validate": "newData.isString() && newData.val().length <= 32 && newData.val().length >= 1"
+                },
+                "name": {
+                  ".validate": "newData.isString() && newData.val().length <= 200 && newData.val().length >= 1"
+                },
+                "category": {
+                  ".validate": "newData.isString() && (newData.val() === 'Assets' || newData.val() === 'Liabilities' || newData.val() === 'Equity' || newData.val() === 'Revenue' || newData.val() === 'Expenses')"
+                },
+                "subCategory": {
+                  ".validate": "newData.isString() && newData.val().length <= 80"
+                },
+                "normalBalance": {
+                  ".validate": "newData.isString() && (newData.val() === 'Debit' || newData.val() === 'Credit')"
+                },
+                "statement": {
+                  ".validate": "newData.isString() && (newData.val() === 'Balance Sheet' || newData.val() === 'Income Statement')"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              }
+            },
+            "entries": {
+              ".validate": "newData.hasChildren() && newData.numChildren() <= 10000",
+              "$i": {
+                ".validate": "newData.hasChildren(['id', 'date', 'description', 'lines'])",
+                "id": {
+                  ".validate": "newData.isString() && newData.val().length <= 64"
+                },
+                "date": {
+                  ".validate": "newData.isString() && newData.val().length <= 32 && newData.val().length >= 4"
+                },
+                "description": {
+                  ".validate": "newData.isString() && newData.val().length <= 500"
+                },
+                "lines": {
+                  ".validate": "newData.hasChildren() && newData.numChildren() <= 100",
+                  "$j": {
+                    ".validate": "newData.hasChildren(['accountCode', 'debit', 'credit'])",
+                    "accountCode": {
+                      ".validate": "newData.isString() && newData.val().length <= 32 && newData.val().length >= 1"
+                    },
+                    "debit": {
+                      ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000000"
+                    },
+                    "credit": {
+                      ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000000"
+                    },
+                    "note": {
+                      ".validate": "newData.isString() && newData.val().length <= 300"
+                    },
+                    "$other": {
+                      ".validate": false
+                    }
+                  }
+                },
+                "$other": {
+                  ".validate": false
+                }
+              }
+            },
+            "$other": {
+              ".validate": false
+            }
+          },
+          "service": {
+            ".validate": "newData.hasChildren(['companyInfo'])",
+            "companyInfo": {
+              ".validate": "newData.hasChildren(['name'])",
+              "name": {
+                ".validate": "newData.isString() && newData.val().length <= 200"
+              },
+              "tagline": {
+                ".validate": "newData.isString() && newData.val().length <= 400"
+              },
+              "$other": {
+                ".validate": false
+              }
+            },
+            "accounts": {
+              ".validate": "newData.hasChildren() && newData.numChildren() <= 500",
+              "$i": {
+                ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement'])",
+                "code": {
+                  ".validate": "newData.isString() && newData.val().length <= 32 && newData.val().length >= 1"
+                },
+                "name": {
+                  ".validate": "newData.isString() && newData.val().length <= 200 && newData.val().length >= 1"
+                },
+                "category": {
+                  ".validate": "newData.isString() && (newData.val() === 'Assets' || newData.val() === 'Liabilities' || newData.val() === 'Equity' || newData.val() === 'Revenue' || newData.val() === 'Expenses')"
+                },
+                "subCategory": {
+                  ".validate": "newData.isString() && newData.val().length <= 80"
+                },
+                "normalBalance": {
+                  ".validate": "newData.isString() && (newData.val() === 'Debit' || newData.val() === 'Credit')"
+                },
+                "statement": {
+                  ".validate": "newData.isString() && (newData.val() === 'Balance Sheet' || newData.val() === 'Income Statement')"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              }
+            },
+            "entries": {
+              ".validate": "newData.hasChildren() && newData.numChildren() <= 10000",
+              "$i": {
+                ".validate": "newData.hasChildren(['id', 'date', 'description', 'lines'])",
+                "id": {
+                  ".validate": "newData.isString() && newData.val().length <= 64"
+                },
+                "date": {
+                  ".validate": "newData.isString() && newData.val().length <= 32 && newData.val().length >= 4"
+                },
+                "description": {
+                  ".validate": "newData.isString() && newData.val().length <= 500"
+                },
+                "lines": {
+                  ".validate": "newData.hasChildren() && newData.numChildren() <= 100",
+                  "$j": {
+                    ".validate": "newData.hasChildren(['accountCode', 'debit', 'credit'])",
+                    "accountCode": {
+                      ".validate": "newData.isString() && newData.val().length <= 32 && newData.val().length >= 1"
+                    },
+                    "debit": {
+                      ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000000"
+                    },
+                    "credit": {
+                      ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000000"
+                    },
+                    "note": {
+                      ".validate": "newData.isString() && newData.val().length <= 300"
+                    },
+                    "$other": {
+                      ".validate": false
+                    }
+                  }
+                },
+                "$other": {
+                  ".validate": false
+                }
+              }
+            },
+            "$other": {
+              ".validate": false
+            }
+          },
+          "manufacturing": {
+            ".validate": "newData.hasChildren(['companyInfo'])",
+            "companyInfo": {
+              ".validate": "newData.hasChildren(['name'])",
+              "name": {
+                ".validate": "newData.isString() && newData.val().length <= 200"
+              },
+              "tagline": {
+                ".validate": "newData.isString() && newData.val().length <= 400"
+              },
+              "$other": {
+                ".validate": false
+              }
+            },
+            "accounts": {
+              ".validate": "newData.hasChildren() && newData.numChildren() <= 500",
+              "$i": {
+                ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement'])",
+                "code": {
+                  ".validate": "newData.isString() && newData.val().length <= 32 && newData.val().length >= 1"
+                },
+                "name": {
+                  ".validate": "newData.isString() && newData.val().length <= 200 && newData.val().length >= 1"
+                },
+                "category": {
+                  ".validate": "newData.isString() && (newData.val() === 'Assets' || newData.val() === 'Liabilities' || newData.val() === 'Equity' || newData.val() === 'Revenue' || newData.val() === 'Expenses')"
+                },
+                "subCategory": {
+                  ".validate": "newData.isString() && newData.val().length <= 80"
+                },
+                "normalBalance": {
+                  ".validate": "newData.isString() && (newData.val() === 'Debit' || newData.val() === 'Credit')"
+                },
+                "statement": {
+                  ".validate": "newData.isString() && (newData.val() === 'Balance Sheet' || newData.val() === 'Income Statement')"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              }
+            },
+            "entries": {
+              ".validate": "newData.hasChildren() && newData.numChildren() <= 10000",
+              "$i": {
+                ".validate": "newData.hasChildren(['id', 'date', 'description', 'lines'])",
+                "id": {
+                  ".validate": "newData.isString() && newData.val().length <= 64"
+                },
+                "date": {
+                  ".validate": "newData.isString() && newData.val().length <= 32 && newData.val().length >= 4"
+                },
+                "description": {
+                  ".validate": "newData.isString() && newData.val().length <= 500"
+                },
+                "lines": {
+                  ".validate": "newData.hasChildren() && newData.numChildren() <= 100",
+                  "$j": {
+                    ".validate": "newData.hasChildren(['accountCode', 'debit', 'credit'])",
+                    "accountCode": {
+                      ".validate": "newData.isString() && newData.val().length <= 32 && newData.val().length >= 1"
+                    },
+                    "debit": {
+                      ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000000"
+                    },
+                    "credit": {
+                      ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000000"
+                    },
+                    "note": {
+                      ".validate": "newData.isString() && newData.val().length <= 300"
+                    },
+                    "$other": {
+                      ".validate": false
+                    }
+                  }
+                },
+                "$other": {
+                  ".validate": false
+                }
+              }
+            },
+            "$other": {
+              ".validate": false
+            }
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "version": {
+          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000 && newData.val() % 1 === 0"
+        },
+        "updatedAt": {
+          ".validate": "newData.isNumber() && newData.val() >= 1577836800000 && newData.val() <= now + 300000"
+        },
+        "by": {
+          ".validate": "newData.isString() && newData.val().length <= 64 && newData.val().length >= 1"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "shared": {
+      "$t": {
+        ".read": "data.child('expiresAt').val() > now",
+        ".write": "auth != null && auth.token.email_verified === true && ((newData.exists() && newData.child('owner').val() === auth.uid && (!data.exists() || data.child('owner').val() === auth.uid)) || (!newData.exists() && data.child('owner').val() === auth.uid))",
+        ".validate": "newData.hasChildren(['businessType', 'companyInfo', 'version', 'updatedAt', 'by', 'owner', 'expiresAt']) && newData.child('expiresAt').isNumber() && newData.child('expiresAt').val() <= now + 2100000 && (!data.exists() ? newData.child('expiresAt').val() > now : newData.child('expiresAt').val() >= now - 300000)",
+        "businessType": {
+          ".validate": "newData.isString() && (newData.val() === 'trading' || newData.val() === 'service' || newData.val() === 'manufacturing')"
+        },
+        "companyInfo": {
+          ".validate": "newData.hasChildren(['name'])",
+          "name": {
+            ".validate": "newData.isString() && newData.val().length <= 200"
+          },
+          "tagline": {
+            ".validate": "newData.isString() && newData.val().length <= 400"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "accounts": {
+          ".validate": "newData.hasChildren() && newData.numChildren() <= 500",
+          "$i": {
+            ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement'])",
+            "code": {
+              ".validate": "newData.isString() && newData.val().length <= 32 && newData.val().length >= 1"
+            },
+            "name": {
+              ".validate": "newData.isString() && newData.val().length <= 200 && newData.val().length >= 1"
+            },
+            "category": {
+              ".validate": "newData.isString() && (newData.val() === 'Assets' || newData.val() === 'Liabilities' || newData.val() === 'Equity' || newData.val() === 'Revenue' || newData.val() === 'Expenses')"
+            },
+            "subCategory": {
+              ".validate": "newData.isString() && newData.val().length <= 80"
+            },
+            "normalBalance": {
+              ".validate": "newData.isString() && (newData.val() === 'Debit' || newData.val() === 'Credit')"
+            },
+            "statement": {
+              ".validate": "newData.isString() && (newData.val() === 'Balance Sheet' || newData.val() === 'Income Statement')"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "entries": {
+          ".validate": "newData.hasChildren() && newData.numChildren() <= 10000",
+          "$i": {
+            ".validate": "newData.hasChildren(['id', 'date', 'description', 'lines'])",
+            "id": {
+              ".validate": "newData.isString() && newData.val().length <= 64"
+            },
+            "date": {
+              ".validate": "newData.isString() && newData.val().length <= 32 && newData.val().length >= 4"
+            },
+            "description": {
+              ".validate": "newData.isString() && newData.val().length <= 500"
+            },
+            "lines": {
+              ".validate": "newData.hasChildren() && newData.numChildren() <= 100",
+              "$j": {
+                ".validate": "newData.hasChildren(['accountCode', 'debit', 'credit'])",
+                "accountCode": {
+                  ".validate": "newData.isString() && newData.val().length <= 32 && newData.val().length >= 1"
+                },
+                "debit": {
+                  ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000000"
+                },
+                "credit": {
+                  ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000000"
+                },
+                "note": {
+                  ".validate": "newData.isString() && newData.val().length <= 300"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              }
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
+        },
+        "version": {
+          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000 && newData.val() % 1 === 0"
+        },
+        "updatedAt": {
+          ".validate": "newData.isNumber() && newData.val() >= 1577836800000 && newData.val() <= now + 300000"
+        },
+        "by": {
+          ".validate": "newData.isString() && newData.val().length <= 64 && newData.val().length >= 1"
+        },
+        "owner": {
+          ".validate": "newData.isString() && newData.val().length <= 128 && newData.val().length >= 1"
+        },
+        "expiresAt": {
+          ".validate": "newData.isNumber()"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "honeypot": {
+      "bait": {
+        ".read": true,
+        ".write": "auth != null && auth.token.email_verified === true && (!data.exists() || root.child('company/admin').val() === auth.uid)",
+        ".validate": "newData.hasChildren(['inviteCode', 'adminEmail', 'note']) && newData.child('inviteCode').val() === 'MM-LEGACY-7F3K9'",
+        "inviteCode": {
+          ".validate": "newData.isString() && newData.val().length <= 32"
+        },
+        "adminEmail": {
+          ".validate": "newData.isString() && newData.val().length <= 64"
+        },
+        "apiKey": {
+          ".validate": "newData.isString() && newData.val().length <= 64"
+        },
+        "exportUrl": {
+          ".validate": "newData.isString() && newData.val().length <= 128"
+        },
+        "note": {
+          ".validate": "newData.isString() && newData.val().length <= 128"
+        },
+        "updatedAt": {
+          ".validate": "newData.isNumber() && newData.val() >= 1577836800000 && newData.val() <= now + 300000"
+        },
+        "$other": {
+          ".validate": false
+        }
+      },
+      "alerts": {
+        ".read": "auth != null && auth.token.email_verified === true && root.child('company/admin').val() === auth.uid",
+        "invite": {
+          ".write": "(auth != null && auth.token.email_verified === true && !data.exists() && newData.exists()) || (auth != null && auth.token.email_verified === true && root.child('company/admin').val() === auth.uid && !newData.exists())",
+          ".validate": "newData.hasChildren(['path', 'at', 'by'])",
+          "path": {
+            ".validate": "newData.isString() && newData.val().length <= 64 && newData.val().length >= 1"
+          },
+          "at": {
+            ".validate": "newData.isNumber() && newData.val() >= 1577836800000 && newData.val() <= now + 300000"
+          },
+          "by": {
+            ".validate": "newData.isString() && newData.val().length <= 128 && newData.val().length >= 1"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "admin": {
+          ".write": "(auth != null && auth.token.email_verified === true && !data.exists() && newData.exists()) || (auth != null && auth.token.email_verified === true && root.child('company/admin').val() === auth.uid && !newData.exists())",
+          ".validate": "newData.hasChildren(['path', 'at', 'by'])",
+          "path": {
+            ".validate": "newData.isString() && newData.val().length <= 64 && newData.val().length >= 1"
+          },
+          "at": {
+            ".validate": "newData.isNumber() && newData.val() >= 1577836800000 && newData.val() <= now + 300000"
+          },
+          "by": {
+            ".validate": "newData.isString() && newData.val().length <= 128 && newData.val().length >= 1"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "config": {
+          ".write": "(auth != null && auth.token.email_verified === true && !data.exists() && newData.exists()) || (auth != null && auth.token.email_verified === true && root.child('company/admin').val() === auth.uid && !newData.exists())",
+          ".validate": "newData.hasChildren(['path', 'at', 'by'])",
+          "path": {
+            ".validate": "newData.isString() && newData.val().length <= 64 && newData.val().length >= 1"
+          },
+          "at": {
+            ".validate": "newData.isNumber() && newData.val() >= 1577836800000 && newData.val() <= now + 300000"
+          },
+          "by": {
+            ".validate": "newData.isString() && newData.val().length <= 128 && newData.val().length >= 1"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "backup": {
+          ".write": "(auth != null && auth.token.email_verified === true && !data.exists() && newData.exists()) || (auth != null && auth.token.email_verified === true && root.child('company/admin').val() === auth.uid && !newData.exists())",
+          ".validate": "newData.hasChildren(['path', 'at', 'by'])",
+          "path": {
+            ".validate": "newData.isString() && newData.val().length <= 64 && newData.val().length >= 1"
+          },
+          "at": {
+            ".validate": "newData.isNumber() && newData.val() >= 1577836800000 && newData.val() <= now + 300000"
+          },
+          "by": {
+            ".validate": "newData.isString() && newData.val().length <= 128 && newData.val().length >= 1"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "export": {
+          ".write": "(auth != null && auth.token.email_verified === true && !data.exists() && newData.exists()) || (auth != null && auth.token.email_verified === true && root.child('company/admin').val() === auth.uid && !newData.exists())",
+          ".validate": "newData.hasChildren(['path', 'at', 'by'])",
+          "path": {
+            ".validate": "newData.isString() && newData.val().length <= 64 && newData.val().length >= 1"
+          },
+          "at": {
+            ".validate": "newData.isNumber() && newData.val() >= 1577836800000 && newData.val() <= now + 300000"
+          },
+          "by": {
+            ".validate": "newData.isString() && newData.val().length <= 128 && newData.val().length >= 1"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      },
+      "trapMembers": {
+        ".read": "auth != null && auth.token.email_verified === true && root.child('company/admin').val() === auth.uid",
+        "$uid": {
+          ".read": "auth != null && auth.token.email_verified === true && (auth.uid === $uid || root.child('company/admin').val() === auth.uid)",
+          ".write": "auth != null && auth.token.email_verified === true && ((auth.uid === $uid && !data.exists() && newData.child('role').val() === 'trap' && newData.child('code').val() === 'MM-LEGACY-7F3K9') || (root.child('company/admin').val() === auth.uid && !newData.exists()))",
+          ".validate": "newData.hasChildren(['role', 'code', 'email', 'at'])",
+          "role": {
+            ".validate": "newData.val() === 'trap'"
+          },
+          "code": {
+            ".validate": "newData.isString() && newData.val().length <= 32"
+          },
+          "email": {
+            ".validate": "newData.isString() && newData.val().length <= 254"
+          },
+          "at": {
+            ".validate": "newData.isNumber() && newData.val() >= 1577836800000 && newData.val() <= now + 300000"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      }
+    },
+    "admin": {
+      ".read": "auth != null && auth.token.email_verified === true && root.child('company/admin').val() === auth.uid",
+      ".write": "(auth != null && auth.token.email_verified === true && !data.exists() && newData.exists()) || (auth != null && auth.token.email_verified === true && root.child('company/admin').val() === auth.uid && !newData.exists())",
+      ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean() || newData.hasChildren()",
+      "username": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "password": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "email": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "apiKey": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "token": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "secret": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "role": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "admin": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "code": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "value": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "data": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "name": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "inviteCode": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "$other": {
+        ".validate": false
+      }
+    },
+    "config": {
+      ".read": "auth != null && auth.token.email_verified === true && root.child('company/admin').val() === auth.uid",
+      ".write": "(auth != null && auth.token.email_verified === true && !data.exists() && newData.exists()) || (auth != null && auth.token.email_verified === true && root.child('company/admin').val() === auth.uid && !newData.exists())",
+      ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean() || newData.hasChildren()",
+      "username": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "password": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "email": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "apiKey": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "token": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "secret": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "role": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "admin": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "code": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "value": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "data": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "name": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "inviteCode": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "$other": {
+        ".validate": false
+      }
+    },
+    "backup": {
+      ".read": "auth != null && auth.token.email_verified === true && root.child('company/admin').val() === auth.uid",
+      ".write": "(auth != null && auth.token.email_verified === true && !data.exists() && newData.exists()) || (auth != null && auth.token.email_verified === true && root.child('company/admin').val() === auth.uid && !newData.exists())",
+      ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean() || newData.hasChildren()",
+      "username": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "password": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "email": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "apiKey": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "token": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "secret": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "role": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "admin": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "code": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "value": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "data": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "name": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "inviteCode": {
+        ".validate": "(newData.isString() && newData.val().length <= 256) || newData.isNumber() || newData.isBoolean()"
+      },
+      "$other": {
+        ".validate": false
+      }
+    }
+  }
+}

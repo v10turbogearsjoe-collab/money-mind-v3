@@ -1,0 +1,785 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>Money Mind — Integrated Accounting Cycle & Executive Dashboard</title>
+    <link rel="icon" type="image/svg+xml" href="assets/logo.svg">
+    <!-- Tailwind CSS -->
+    <script src="assets/tailwind.js"></script>
+    <!-- Google Fonts: Inter -->
+    <link href="assets/inter.css" rel="stylesheet">
+    <!-- Chart.js -->
+    <script src="assets/chart.umd.js"></script>
+    <!-- QRCode.js for Scannable Dashboard QR Code -->
+    <script src="assets/qrcode.min.js"></script>
+    <!-- Firebase (cloud live sync for the QR dashboard) -->
+    <script src="assets/firebase-app-compat.js"></script>
+    <script src="assets/firebase-database-compat.js"></script>
+    <script src="assets/firebase-auth-compat.js"></script>
+    <!-- Font Awesome Icons -->
+    <link rel="stylesheet" href="assets/fontawesome.css">
+    <link rel="stylesheet" href="assets/serif.css">
+    <link rel="stylesheet" href="assets/design.css?v=20261221c">
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: { sans: ['Inter', 'sans-serif'] },
+                    colors: {
+                        pine: {50:'#EEF4F0',100:'#DCE9E0',200:'#B9D3C2',300:'#8FB49D',400:'#5C8F73',500:'#35755A',600:'#1E6449',700:'#14503B',800:'#0E3D2E',900:'#0A2E23',950:'#06231B'},
+                        brass:{50:'#FAF3E3',100:'#F3E5C3',200:'#E7CF94',300:'#D9B45F',400:'#C69A3D',500:'#B98A2F',600:'#9A7124',700:'#7C5A1D',800:'#5E4517',900:'#42300F'}
+                    }
+                }
+            }
+        }
+    </script>
+
+</head>
+<body>
+    <a class="mm-skip no-print" href="#main-content">Skip to content</a>
+
+    <!-- Toast Notification Container -->
+    <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+    <!-- Customer QR Code Modal -->
+    <div id="qr-modal" class="fixed inset-0 bg-stone-900/70 backdrop-blur-sm z-50 hidden items-center justify-center p-4 no-print">
+        <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-stone-200 transform transition-all">
+            <div class="flex items-center justify-between border-b border-stone-100 pb-3 mb-4">
+                <div class="flex items-center gap-2.5">
+                    <div class="mm-logo-mark" style="width:40px;height:40px"><svg class="mm-mark" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#0E5B45"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#B98A2F"/></svg></div>
+                    <div>
+                        <span class="text-[11px] font-extrabold uppercase tracking-wider text-pine-600 block">Money Mind</span>
+                        <h3 class="text-base font-extrabold text-stone-800">Scan to View Dashboard</h3>
+                    </div>
+                </div>
+                <button type="button" onclick="toggleQrModal(false)" aria-label="Close QR dialog" class="mm-close-x w-8 h-8 rounded-lg text-stone-400 hover:text-stone-700 hover:bg-stone-100 transition flex items-center justify-center">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+
+            <p class="text-xs text-stone-600 leading-relaxed mb-4">
+                Customers or stakeholders can scan this QR code with their smartphone camera to open the <strong class="text-pine-800">Money Mind</strong> live dashboard — a separate dashboard-only page with no other tabs and no editing controls, showing your exact numbers on their phone and updating live when you change them. <strong class="text-pine-800">The QR code stays valid for 30 minutes</strong>, then it stops working. If you change the numbers while this is open, the QR updates itself too.
+            </p>
+
+            <!-- QR Code Display Box -->
+            <div class="flex flex-col items-center justify-center p-5 rounded-2xl border-2 border-dashed border-pine-200 mb-4">
+                <div id="qrcode-canvas-container" class="bg-white p-3.5 rounded-xl shadow-md border border-stone-100 flex items-center justify-center min-h-[316px] min-w-[316px]"></div>
+                <div class="mt-3 flex items-center gap-1.5 text-xs font-extrabold text-pine-800">
+                    <svg class="mm-mark mm-mark-sm" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#0E5B45"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#B98A2F"/></svg>
+                    <span>Money Mind — Live Dashboard Access</span>
+                </div>
+                <div id="qr-countdown" class="mt-1.5 flex items-center gap-1.5 text-xs font-extrabold text-brass-600">
+                    <i class="fa-solid fa-clock"></i>
+                    <span>Valid for 30:00</span>
+                </div>
+            </div>
+
+            <!-- Dashboard Link / Custom URL Input -->
+            <div class="space-y-2 mb-5">
+                <label class="block text-xs font-bold text-stone-600">Dashboard URL (Editable if sharing custom hosted link):</label>
+                <div class="flex items-center gap-2">
+                    <input type="text" id="qr-url-input" oninput="regenerateQrCode()" class="flex-1 px-3 py-2 rounded-xl border border-stone-300 text-xs font-mono text-stone-700 focus:border-pine-600 outline-none bg-stone-50">
+                    <button type="button" onclick="copyDashboardUrl()" class="px-3 py-2 rounded-xl bg-pine-50 hover:bg-pine-100 text-pine-800 font-bold text-xs border border-pine-200 transition shrink-0" title="Copy Link">
+                        <i class="fa-solid fa-copy mr-1"></i> Copy
+                    </button>
+                </div>
+            </div>
+
+            <div class="flex items-center justify-between gap-3">
+                <button type="button" onclick="downloadQrCodeImage()" class="px-4 py-2 rounded-xl bg-pine-600 hover:bg-pine-700 text-white font-bold text-xs transition shadow-sm flex items-center gap-1.5">
+                    <i class="fa-solid fa-download"></i>
+                    <span>Download QR PNG</span>
+                </button>
+                <button type="button" onclick="toggleQrModal(false)" class="px-5 py-2 rounded-xl border border-stone-300 text-stone-700 font-semibold text-xs hover:bg-stone-50 transition">
+                    Close
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Confirmation Modal (Custom replacement for confirm()) -->
+    <div id="confirm-modal" class="fixed inset-0 bg-stone-900/60 backdrop-blur-sm z-50 hidden items-center justify-center p-4">
+        <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-stone-200 transform transition-all">
+            <div class="flex items-center gap-3 text-brass-600 mb-3">
+                <div class="w-10 h-10 rounded-full bg-brass-100 flex items-center justify-center text-lg">
+                    <i class="fa-solid fa-triangle-exclamation"></i>
+                </div>
+                <h3 id="modal-title" class="text-lg font-bold text-stone-800">Confirm Action</h3>
+            </div>
+            <p id="modal-message" class="text-stone-600 text-sm leading-relaxed mb-6">Are you sure you want to proceed with this action?</p>
+            <div class="flex justify-end gap-3">
+                <button id="modal-cancel" class="px-4 py-2 rounded-xl border border-stone-300 text-stone-700 font-semibold text-sm hover:bg-stone-50 transition">Cancel</button>
+                <button id="modal-confirm" class="px-5 py-2 rounded-xl bg-rose-600 text-white font-semibold text-sm hover:bg-rose-700 transition shadow-sm">Confirm</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="mm-shell">
+    <aside class="mm-sidebar no-print">
+    <!-- Sidebar: brand, company, navigation -->
+    <header>
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="flex flex-wrap items-center justify-between py-3.5 gap-4">
+                <!-- Brand & Editable Company Name / Subtitle -->
+                <div class="mm-brand-row">
+                    <div class="mm-logo-mark"><svg class="mm-mark" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#0E5B45"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#B98A2F"/></svg></div>
+                    <div>
+                        <div class="mm-wordmark">Money Mind</div>
+                        <div class="mm-wordmark-sub">Ledger · Est. 2026</div>
+                    </div>
+                </div>
+                <div style="margin-top:20px;padding-top:18px;border-top:1px solid rgba(247,244,238,.10)">
+                        <!-- Display Mode -->
+                        <div id="company-display-box" class="group">
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <h1 id="header-company-name" onclick="toggleCompanyEdit(true)" class="text-lg sm:text-xl font-extrabold tracking-tight cursor-pointer hover:text-pine-200 transition" title="Click to edit company name">
+                                    Horizon Trading & Supplies Co.
+                                </h1>
+                                <button onclick="toggleCompanyEdit(true)" class="no-print mm-edit-company" title="Edit Company Name & Tagline">
+                                    <i class="fa-solid fa-pen text-[10px]"></i>
+                                    <span>Edit Company</span>
+                                </button>
+                            </div>
+                            <p id="header-company-tagline" onclick="toggleCompanyEdit(true)" class="text-xs text-stone-300 mt-0.5 cursor-pointer hover:text-white transition">
+                                Integrated Accounting System — Automated Accounting Cycle & Financial Statements
+                            </p>
+                        </div>
+
+                        <!-- Inline Edit Mode -->
+                        <form id="company-edit-form" onsubmit="saveCompanyInfo(event)" class="hidden no-print flex flex-col sm:flex-row items-stretch sm:items-center gap-2 bg-pine-900/90 p-2 rounded-xl border border-pine-400/40">
+                            <input type="text" id="input-company-name" required maxlength="80" placeholder="Enter company name..." class="px-3 py-1.5 rounded-lg bg-white text-pine-900 font-extrabold text-sm outline-none focus:ring-2 focus:ring-pine-400 flex-1">
+                            <input type="text" id="input-company-tagline" maxlength="160" placeholder="Tagline, branch, or tax ID..." class="px-3 py-1.5 rounded-lg bg-white/95 text-stone-700 font-semibold text-xs outline-none focus:ring-2 focus:ring-pine-400 flex-1">
+                            <div class="flex items-center gap-1.5 justify-end">
+                                <button type="submit" class="px-3 py-1.5 rounded-lg bg-pine-500 hover:bg-pine-600 text-white font-bold text-xs transition flex items-center gap-1">
+                                    <i class="fa-solid fa-check"></i> Save
+                                </button>
+                                <button type="button" onclick="toggleCompanyEdit(false)" class="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-stone-200 font-bold text-xs transition">
+                                    Cancel
+                                </button>
+                            </div>
+                        </form>
+                </div>
+
+                <!-- Header Right Controls: System Balance Badge & Quick Actions -->
+                <div class="flex items-center gap-2 sm:gap-3 flex-wrap no-print">
+                    <!-- Business Type Template Switcher -->
+                    <div class="flex items-center bg-white/10 p-1 rounded-xl border border-white/15" title="Switch Business Model & Income Statement Format">
+                        <button type="button" onclick="promptSwitchBusinessTemplate('trading')" id="btn-tpl-trading" class="px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center gap-1.5 bg-pine-500 text-white shadow-sm">
+                            <i class="fa-solid fa-store"></i>
+                            <span>Trading</span>
+                        </button>
+                        <button type="button" onclick="promptSwitchBusinessTemplate('service')" id="btn-tpl-service" class="px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center gap-1.5 text-stone-200 hover:text-white">
+                            <i class="fa-solid fa-briefcase"></i>
+                            <span>Service</span>
+                        </button>
+                        <button type="button" onclick="promptSwitchBusinessTemplate('manufacturing')" id="btn-tpl-manufacturing" class="px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center gap-1.5 text-stone-200 hover:text-white">
+                            <i class="fa-solid fa-industry"></i>
+                            <span>Industrial</span>
+                        </button>
+                    </div>
+
+                    <div id="global-balance-badge" class="flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-pine-500/20 border border-pine-400/40 text-pine-300 text-xs sm:text-sm font-bold">
+                        <i class="fa-solid fa-circle-check"></i>
+                        <span>System 100% Balanced</span>
+                    </div>
+
+                    <!-- Customer Dashboard QR Code Button -->
+                    <button type="button" onclick="toggleQrModal(true)" class="px-3 py-2 rounded-xl bg-pine-500/20 hover:bg-pine-500/30 text-pine-200 text-xs sm:text-sm font-bold transition flex items-center gap-2 border border-pine-400/40 shadow-sm" title="Show QR Code for Customer Dashboard Access">
+                        <i class="fa-solid fa-qrcode text-pine-300"></i>
+                        <span>Dashboard QR</span>
+                    </button>
+
+                    <button onclick="exportToCSV()" class="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs sm:text-sm font-semibold transition flex items-center gap-2 border border-white/15" title="Export Journal Entries to CSV">
+                        <i class="fa-solid fa-file-csv text-pine-300"></i>
+                        <span class="hidden sm:inline">Export CSV</span>
+                    </button>
+
+                    <button onclick="window.print()" class="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs sm:text-sm font-semibold transition flex items-center gap-2 border border-white/15" title="Print Current Report">
+                        <i class="fa-solid fa-print text-pine-300"></i>
+                        <span class="hidden sm:inline">Print</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- Navigation Bar (7 Tabs) -->
+    <nav class="no-print">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="mm-nav-label">Books</div>
+            <div id="nav-tabs">
+                <div id="mm-nav-indicator"></div>
+                <button data-tab="dashboard" class="tab-btn active">
+                    <i class="fa-solid fa-chart-pie"></i>
+                    <span>Dashboard</span>
+                </button>
+                <button data-tab="journal" class="tab-btn">
+                    <i class="fa-solid fa-book-open"></i>
+                    <span>General Journal</span>
+                    <span id="nav-journal-count" class="bg-stone-200 text-stone-700 text-xs px-2 py-0.5 rounded-full">0</span>
+                </button>
+                <button data-tab="ledger" class="tab-btn">
+                    <i class="fa-solid fa-folder-tree"></i>
+                    <span>General Ledger</span>
+                </button>
+                <button data-tab="trial" class="tab-btn">
+                    <i class="fa-solid fa-scale-unbalanced-flip"></i>
+                    <span>Trial Balance</span>
+                </button>
+                <button data-tab="income" class="tab-btn">
+                    <i class="fa-solid fa-file-invoice-dollar"></i>
+                    <span>Income Statement</span>
+                </button>
+                <button data-tab="balance" class="tab-btn">
+                    <i class="fa-solid fa-building-columns"></i>
+                    <span>Balance Sheet</span>
+                </button>
+                <button data-tab="accounts" class="tab-btn">
+                    <i class="fa-solid fa-sitemap"></i>
+                    <span>Chart of Accounts</span>
+                </button>
+            </div>
+        </div>
+    </nav>
+    <div class="mm-side-foot" id="mm-side-foot"></div>
+    </aside>
+    <div class="mm-main-col">
+    <div class="mm-topbar no-print">
+        <div class="mm-topbar-inner">
+            <div>
+                
+                <div class="mm-view-title" id="mm-view-title">Dashboard</div>
+                <div class="mm-view-sub" id="mm-view-sub">Executive summary &amp; financial performance</div>
+            </div>
+            <div class="mm-top-actions" id="mm-top-actions"></div>
+        </div>
+    </div>
+
+    <!-- Main Content Container -->
+    <main id="main-content" class="print-full" tabindex="-1">
+
+        <!-- ===================================================================== -->
+        <!-- TAB 1: DASHBOARD                                                      -->
+        <!-- ===================================================================== -->
+        <section id="view-dashboard" class="tab-view space-y-6">
+            <!-- Hero -->
+            <div class="mm-hero mm-ruled-dark">
+                <div class="flex items-center gap-2.5 flex-wrap">
+                    <span class="eyebrow">Executive Dashboard</span>
+                    <span class="company-name-ref text-xs font-bold" style="color:#9DB8A9">Horizon Trading & Supplies Co.</span>
+                </div>
+                <h2 class="mt-3">Your books, balanced<br>and beautifully clear.</h2>
+                <p>Every KPI, ratio, chart and statement below recalculates the moment you post a journal entry — no refresh, no spreadsheet archaeology.</p>
+                <div class="mm-hero-actions no-print">
+                    <button onclick="switchTab('journal')" class="mm-hero-primary">
+                        <i class="fa-solid fa-plus"></i><span>New Journal Entry</span>
+                    </button>
+                    <button type="button" onclick="toggleQrModal(true)" class="mm-hero-ghost" title="Scan QR Code to view dashboard">
+                        <i class="fa-solid fa-qrcode"></i><span>Share Live QR</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- 8 Executive KPI Cards -->
+            <div id="kpi-grid">
+                <!-- Populated dynamically via JS -->
+            </div>
+
+            <!-- Financial Health & Key Ratios Section -->
+            <div class="mm-panel">
+                <div class="mm-panel-head">
+                    <div>
+                        <h3 class="text-base font-extrabold text-pine-800 flex items-center gap-2">
+                            <span>Key Financial Ratios &amp; Health Indicators</span>
+                        </h3>
+                        <p class="text-xs text-stone-500">Automated liquidity, solvency (leverage), and profitability ratios computed from live ledger balances</p>
+                    </div>
+                    <span class="eyebrow self-start sm:self-auto" style="color:#55655C">Ratio Analysis</span>
+                </div>
+                <div id="ratios-grid" style="padding:4px 22px 22px">
+                    <!-- Populated dynamically via JS -->
+                </div>
+            </div>
+
+            <!-- Chart bento -->
+            <div class="mm-bento">
+                <!-- Revenue & Expenses Trend Over Time -->
+                <div class="mm-panel cell-wide">
+                    <div class="mm-panel-head">
+                        <div>
+                            <h3 class="text-base font-extrabold text-pine-800">Revenue & Expenses Trend</h3>
+                            <p class="text-xs text-stone-500">Cumulative revenue vs. cumulative expenses trajectory across dates</p>
+                        </div>
+                        <span class="eyebrow" style="color:#55655C">Performance Trend</span>
+                    </div>
+                    <div class="mm-chart-box tall">
+                        <canvas id="revExpTrendChart"></canvas>
+                    </div>
+                </div>
+
+                <!-- Assets & Liabilities Trend Over Time -->
+                <div class="mm-panel">
+                    <div class="mm-panel-head">
+                        <div>
+                            <h3 class="text-base font-extrabold text-pine-800">Assets & Liabilities Trend</h3>
+                            <p class="text-xs text-stone-500">Balance sheet growth trajectory of total assets vs. liabilities</p>
+                        </div>
+                        <span class="eyebrow" style="color:#55655C">Position Trend</span>
+                    </div>
+                    <div class="mm-chart-box">
+                        <canvas id="assetsLiabTrendChart"></canvas>
+                    </div>
+                </div>
+
+                <!-- Revenue vs Expenses & Net Profit Chart -->
+                <div class="mm-panel cell-wide">
+                    <div class="mm-panel-head">
+                        <div>
+                            <h3 class="text-base font-extrabold text-pine-800">Revenue, Expenses & Net Profit Summary</h3>
+                            <p class="text-xs text-stone-500">Operating performance comparison derived from Income Statement balances</p>
+                        </div>
+                        <span class="eyebrow" style="color:#55655C">Income Statement</span>
+                    </div>
+                    <div class="mm-chart-box">
+                        <canvas id="incomeChart"></canvas>
+                    </div>
+                </div>
+
+                <!-- Financial Position Breakdown Chart -->
+                <div class="mm-panel">
+                    <div class="mm-panel-head">
+                        <div>
+                            <h3 class="text-base font-extrabold text-pine-800">Financial Position Structure</h3>
+                            <p class="text-xs text-stone-500">Assets, Liabilities & Equity distribution</p>
+                        </div>
+                        <span class="eyebrow" style="color:#55655C">Balance Sheet</span>
+                    </div>
+                    <div class="mm-chart-box">
+                        <canvas id="balanceChart"></canvas>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Recent Journal Entries Summary -->
+            <div class="mm-panel">
+                <div class="mm-panel-head">
+                    <div>
+                        <div class="mm-panel-title">Recent Activity</div>
+                        <p class="mm-panel-sub">Latest 5 transactions posted to the General Ledger</p>
+                    </div>
+                    <button onclick="switchTab('journal')" class="text-sm font-extrabold text-pine-700 hover:text-pine-900 flex items-center gap-1.5 no-print">
+                        <span>View All</span><i class="fa-solid fa-arrow-right text-xs"></i>
+                    </button>
+                </div>
+                <div id="dashboard-recent-entries" class="mm-timeline"></div>
+            </div>
+        </section>
+
+        <!-- ===================================================================== -->
+        <!-- TAB 2: GENERAL JOURNAL                                                -->
+        <!-- ===================================================================== -->
+        <section id="view-journal" class="tab-view hidden space-y-6">
+            <!-- New Journal Entry Card -->
+            <div class="mm-panel mm-sheet no-print">
+                <div class="mm-sheet-head flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex items-center gap-2.5">
+                        <i class="fa-solid fa-pen-to-square text-pine-400 text-lg"></i>
+                        <div>
+                            <h2 class="text-base font-extrabold">Record New Double-Entry Journal Voucher</h2>
+                            <p class="text-xs text-pine-200">Total Debits must equal Total Credits before posting to the General Ledger</p>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <button type="button" onclick="confirmResetSampleData()" class="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-pine-200 border border-white/15 transition">
+                            <i class="fa-solid fa-rotate-left mr-1"></i> Restore Sample Data (10 Entries)
+                        </button>
+                        <button type="button" onclick="confirmClearAllEntries()" class="px-3 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-xs font-bold text-rose-200 border border-rose-400/30 transition">
+                            <i class="fa-solid fa-trash-can mr-1"></i> Clear Journal
+                        </button>
+                    </div>
+                </div>
+
+                <form id="journal-form" class="p-6 space-y-5">
+                    <!-- Entry Header Info -->
+                    <div class="grid grid-cols-1 sm:grid-cols-4 gap-4">
+                        <div>
+                            <label class="block text-xs font-bold text-stone-600 mb-1.5">Voucher # (Auto)</label>
+                            <input type="text" id="entry-number" readonly class="w-full px-3.5 py-2.5 rounded-xl bg-stone-100 border border-stone-200 text-pine-800 font-extrabold text-sm cursor-not-allowed">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-stone-600 mb-1.5">Transaction Date <span class="text-rose-500">*</span></label>
+                            <input type="date" id="entry-date" required class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-stone-300 focus:border-pine-700 focus:ring-2 focus:ring-pine-700/20 outline-none text-sm font-semibold">
+                        </div>
+                        <div class="sm:col-span-2">
+                            <label class="block text-xs font-bold text-stone-600 mb-1.5">General Description / Narration <span class="text-stone-400 font-normal">(Optional)</span></label>
+                            <input type="text" id="entry-desc" maxlength="200" placeholder="Optional: e.g., Paid monthly office utilities bill..." class="w-full px-3.5 py-2.5 rounded-xl bg-white border border-stone-300 focus:border-pine-600 focus:ring-2 focus:ring-pine-600/20 outline-none text-sm">
+                        </div>
+                    </div>
+
+                    <!-- Dynamic Journal Lines Table -->
+                    <div class="border border-stone-200 rounded-xl overflow-hidden">
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-sm text-left">
+                                <thead class="bg-stone-50 text-stone-700 font-bold border-b border-stone-200">
+                                    <tr>
+                                        <th class="py-3 px-3 w-12 text-center">#</th>
+                                        <th class="py-3 px-3 min-w-[220px]">Account Name (Chart of Accounts)</th>
+                                        <th class="py-3 px-3 w-36">Category</th>
+                                        <th class="py-3 px-3 w-40">Debit</th>
+                                        <th class="py-3 px-3 w-40">Credit</th>
+                                        <th class="py-3 px-3 min-w-[160px]">Line Memo (Optional)</th>
+                                        <th class="py-3 px-3 w-14 text-center">Del</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="journal-lines-body" class="divide-y divide-stone-100">
+                                    <!-- Dynamic rows added by JS -->
+                                </tbody>
+                                <tfoot class="bg-stone-50 font-extrabold border-t-2 border-stone-200">
+                                    <tr>
+                                        <td colspan="3" class="py-3 px-4">
+                                            <button type="button" onclick="addJournalLineRow()" class="px-3.5 py-1.5 rounded-lg bg-pine-50 hover:bg-pine-100 text-pine-800 text-xs font-bold border border-pine-200 transition inline-flex items-center gap-1.5">
+                                                <i class="fa-solid fa-plus"></i> Add Another Line
+                                            </button>
+                                        </td>
+                                        <td class="py-3 px-3 text-pine-700 tabular-nums text-base" id="form-total-debit">0.00</td>
+                                        <td class="py-3 px-3 text-pine-700 tabular-nums text-base" id="form-total-credit">0.00</td>
+                                        <td colspan="2" class="py-3 px-3">
+                                            <span id="form-balance-status" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-bold bg-stone-200 text-stone-600">
+                                                Enter amounts...
+                                            </span>
+                                        </td>
+                                    </tr>
+                                </tfoot>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- Submit Row -->
+                    <div class="flex flex-wrap items-center justify-between gap-4 pt-2">
+                        <p class="text-xs text-stone-500">
+                            <i class="fa-solid fa-circle-info text-pine-700 mr-1"></i>
+                            Clicking "Post Journal Entry" automatically updates the General Ledger, Trial Balance, and Financial Statements.
+                        </p>
+                        <button type="submit" id="submit-entry-btn" disabled title="Add at least two balanced lines (debits = credits) to enable posting" class="px-6 py-3 rounded-xl bg-pine-600 hover:bg-pine-700 disabled:bg-stone-300 disabled:cursor-not-allowed text-white font-extrabold text-sm shadow-md transition flex items-center gap-2">
+                            <i class="fa-solid fa-check-double"></i>
+                            <span>Post Journal Entry</span>
+                        </button>
+                    </div>
+                </form>
+            </div>
+
+            <!-- Journal register: entry cards -->
+            <div class="mm-panel">
+                <div class="mm-panel-head flex-wrap">
+                    <div>
+                        <span class="company-name-ref text-xs font-extrabold text-pine-700 block mb-0.5">Horizon Trading & Supplies Co.</span>
+                        <div class="mm-panel-title">General Journal Register</div>
+                        <p class="mm-panel-sub">Chronological log of all posted entries with debit and credit line details</p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2 no-print">
+                        <div class="relative">
+                            <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-stone-400 text-xs"></i>
+                            <input type="text" id="journal-search" oninput="renderJournalTable()" placeholder="Search ID or narration..." class="pl-8 pr-3 py-2.5 text-xs w-48 sm:w-56">
+                        </div>
+                        <select id="journal-filter-account" onchange="renderJournalTable()" class="px-3 py-2.5 text-xs font-bold">
+                            <option value="">All Accounts</option>
+                        </select>
+                    </div>
+                </div>
+                <div id="journal-entries-tbody" class="mm-entry-list"></div>
+                <div class="mm-register-foot">
+                    <span class="lbl">Total Displayed Movements</span>
+                    <span>Dr&nbsp;<span id="journal-footer-debit">0.00</span></span>
+                    <span>Cr&nbsp;<span id="journal-footer-credit">0.00</span></span>
+                </div>
+            </div>
+        </section>
+
+        <!-- ===================================================================== -->
+        <!-- TAB 3: GENERAL LEDGER                                                 -->
+        <!-- ===================================================================== -->
+        <section id="view-ledger" class="tab-view hidden space-y-6">
+            <!-- Account Selector & Metadata Card -->
+            <div class="bg-white rounded-2xl p-6 border border-stone-200 shadow-sm space-y-6">
+                <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-stone-200">
+                    <div>
+                        <span class="company-name-ref text-xs font-extrabold text-pine-700 block mb-0.5">Horizon Trading & Supplies Co.</span>
+                        <h2 class="text-xl font-extrabold text-pine-800">General Ledger (Account Statement)</h2>
+                        <p class="text-xs text-stone-500 mt-0.5">Select any account to inspect all posted journal movements and its running balance</p>
+                    </div>
+                    <div class="w-full md:w-80 no-print">
+                        <label class="block text-xs font-bold text-stone-600 mb-1">Select Account:</label>
+                        <select id="ledger-account-select" onchange="renderLedgerView()" class="w-full px-4 py-2.5 rounded-xl border-2 border-pine-700 bg-pine-50/40 text-pine-900 font-extrabold text-sm focus:outline-none">
+                            <!-- Populated dynamically -->
+                        </select>
+                    </div>
+                </div>
+
+                <div id="ledger-chips" class="mm-chips no-print" role="tablist" aria-label="Accounts"></div>
+                <!-- Selected Account Metadata Cards -->
+                <div id="ledger-meta-cards">
+                    <!-- Populated dynamically -->
+                </div>
+            </div>
+
+            <!-- Account movements timeline -->
+            <div class="mm-panel">
+                <div class="mm-panel-head">
+                    <div>
+                        <div class="mm-panel-title" id="ledger-table-title">Account Movements</div>
+                        <p class="mm-panel-sub">Running balance reflects the account's normal balance</p>
+                    </div>
+                </div>
+                <div id="ledger-tbody" class="mm-timeline"></div>
+                <div id="ledger-tfoot"></div>
+            </div>
+        </section>
+
+        <!-- ===================================================================== -->
+        <!-- TAB 4: TRIAL BALANCE                                                  -->
+        <!-- ===================================================================== -->
+        <section id="view-trial" class="tab-view hidden space-y-6">
+            <div class="mm-doc">
+                <div class="p-6 border-b border-stone-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div>
+                        <span class="company-name-ref text-xs font-extrabold text-pine-700 block mb-0.5">Horizon Trading & Supplies Co.</span>
+                        <h2 class="text-xl font-extrabold text-pine-800">Trial Balance (Totals & Net Balances)</h2>
+                        <p class="text-xs text-stone-500 mt-0.5">Automated summary of all account balances verifying mathematical equality before financial reporting</p>
+                    </div>
+                    <div id="trial-balance-badge" class="px-4 py-2 rounded-xl text-sm font-extrabold flex items-center gap-2">
+                        <!-- Populated dynamically -->
+                    </div>
+                </div>
+
+                <div class="overflow-x-auto">
+                    <table class="w-full text-sm text-left">
+                        <thead class="bg-pine-800 text-white font-bold">
+                            <tr>
+                                <th rowspan="2" class="py-3 px-4 border-r border-pine-700 w-24">Code</th>
+                                <th rowspan="2" class="py-3 px-4 border-r border-pine-700">Account Name</th>
+                                <th rowspan="2" class="py-3 px-4 border-r border-pine-700 w-32">Category</th>
+                                <th colspan="2" class="py-2 px-4 text-center border-b border-r border-pine-700 bg-pine-900/50">Period Movements</th>
+                                <th colspan="2" class="py-2 px-4 text-center border-b border-pine-700 bg-pine-700/60">Ending Balances</th>
+                            </tr>
+                            <tr>
+                                <th class="py-2.5 px-4 text-right border-r border-pine-700 w-36">Total Debit</th>
+                                <th class="py-2.5 px-4 text-right border-r border-pine-700 w-36">Total Credit</th>
+                                <th class="py-2.5 px-4 text-right border-r border-pine-700 w-36">Debit Balance</th>
+                                <th class="py-2.5 px-4 text-right w-36">Credit Balance</th>
+                            </tr>
+                        </thead>
+                        <tbody id="trial-balance-tbody" class="divide-y divide-stone-100">
+                            <!-- Populated dynamically -->
+                        </tbody>
+                        <tfoot class="bg-pine-50 text-pine-900 font-extrabold border-t-2 border-pine-800" id="trial-balance-tfoot">
+                            <!-- Populated dynamically -->
+                        </tfoot>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- ===================================================================== -->
+        <!-- TAB 5: INCOME STATEMENT                                               -->
+        <!-- ===================================================================== -->
+        <section id="view-income" class="tab-view hidden space-y-6">
+            <div class="mm-doc" style="max-width:880px;margin:0 auto">
+                <div class="mm-doc-head">
+                    <span class="company-name-ref">Horizon Trading & Supplies Co.</span>
+                    <h2 id="is-report-title">Multi-Step Income Statement (Profit & Loss)</h2>
+                    <p id="is-report-subtitle">Separates Gross Profit (Sales − Cost of Goods Sold) from Operating Expenses to show core trading margin</p>
+                    <div class="mt-4 flex items-center justify-center gap-3 flex-wrap">
+                        <span id="is-mode-badge" class="px-3 py-1 rounded-full bg-pine-50 text-[11px] font-extrabold text-pine-800 border border-pine-200">Multi-Step Format</span>
+                        <span class="text-xs font-bold" style="color:#55655C">Net Income / (Loss)</span>
+                        <span id="is-header-net-profit" class="text-2xl font-extrabold tabular-nums" style="letter-spacing:-.03em">0.00</span>
+                    </div>
+                </div>
+                <div class="mm-doc-body">
+                    <table class="w-full text-sm text-left">
+                        <thead>
+                            <tr>
+                                <th class="py-3 px-4">Line Item</th>
+                                <th class="py-3 px-4 text-right w-40">Amount ($)</th>
+                                <th class="py-3 px-4 text-right w-28">% of Sales</th>
+                            </tr>
+                        </thead>
+                        <tbody id="income-statement-tbody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <!-- ===================================================================== -->
+        <!-- TAB 6: BALANCE SHEET                                                  -->
+        <!-- ===================================================================== -->
+        <section id="view-balance" class="tab-view hidden space-y-6">
+            <!-- Report Header for Balance Sheet -->
+            <div class="mm-doc-head" style="background:var(--surface);border:1px solid var(--line);border-radius:6px;box-shadow:var(--shadow-card)">
+                <div>
+                    <span class="company-name-ref text-xs font-extrabold text-pine-700 block">Horizon Trading & Supplies Co.</span>
+                    <h2 class="text-xl font-extrabold text-pine-800">Statement of Financial Position (Balance Sheet)</h2>
+                </div>
+                <span class="text-xs font-semibold text-stone-500">Assets = Liabilities + Shareholders' Equity</span>
+            </div>
+
+            <!-- Accounting Equation Verification Banner -->
+            <div id="bs-equation-banner" class="rounded-2xl p-4 border flex flex-col sm:flex-row items-center justify-between gap-3">
+                <!-- Populated dynamically -->
+            </div>
+
+            <!-- Side-by-Side Balance Sheet -->
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <!-- Left Side: Assets -->
+                <div class="mm-doc flex flex-col">
+                    <div class="px-6 py-5 flex items-center justify-between" style="background:#0A2E23;color:#F7F4EE">
+                        <h3 class="text-lg font-extrabold flex items-center gap-2">
+                            <i class="fa-solid fa-vault text-pine-300"></i>
+                            <span>Assets</span>
+                        </h3>
+                        <span class="text-xs bg-white/15 px-2.5 py-1 rounded-lg">Resources Owned</span>
+                    </div>
+                    <div class="p-5 flex-1">
+                        <table class="w-full text-sm text-left">
+                            <tbody id="bs-assets-tbody" class="divide-y divide-stone-100">
+                                <!-- Populated dynamically -->
+                            </tbody>
+                        </table>
+                    </div>
+                    <div class="px-6 py-4 flex items-center justify-between font-extrabold text-base" style="border-top:3px double var(--ink);background:var(--paper)">
+                        <span>Total Assets</span>
+                        <span id="bs-total-assets" class="tabular-nums text-lg">0.00</span>
+                    </div>
+                </div>
+
+                <!-- Right Side: Liabilities & Equity -->
+                <div class="mm-doc flex flex-col">
+                    <div class="px-6 py-5 flex items-center justify-between" style="background:#0E3D2E;color:#F7F4EE">
+                        <h3 class="text-lg font-extrabold flex items-center gap-2">
+                            <i class="fa-solid fa-landmark text-pine-300"></i>
+                            <span>Liabilities & Shareholders' Equity</span>
+                        </h3>
+                        <span class="text-xs bg-white/15 px-2.5 py-1 rounded-lg">Funding Sources</span>
+                    </div>
+                    <div class="p-5 flex-1">
+                        <table class="w-full text-sm text-left">
+                            <tbody id="bs-liab-equity-tbody" class="divide-y divide-stone-100">
+                                <!-- Populated dynamically -->
+                            </tbody>
+                        </table>
+                    </div>
+                    <div class="px-6 py-4 flex items-center justify-between font-extrabold text-base" style="border-top:3px double var(--ink);background:var(--paper)">
+                        <span>Total Liabilities & Equity</span>
+                        <span id="bs-total-liab-equity" class="tabular-nums text-lg">0.00</span>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ===================================================================== -->
+        <!-- TAB 7: CHART OF ACCOUNTS (Full CRUD)                                  -->
+        <!-- ===================================================================== -->
+        <section id="view-accounts" class="tab-view hidden space-y-6">
+            <!-- Add / Edit Account Form -->
+            <div id="account-form-card" class="bg-white rounded-2xl p-6 border-2 border-stone-200 shadow-sm no-print transition-colors">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+                    <h2 id="account-form-title" class="text-lg font-extrabold text-pine-800 flex items-center gap-2">
+                        <i class="fa-solid fa-folder-plus text-pine-600"></i>
+                        <span>Add New Account to Chart of Accounts</span>
+                    </h2>
+                    <button type="button" id="cancel-edit-account-btn" onclick="cancelEditAccount()" class="hidden px-3 py-1 rounded-lg bg-brass-100 hover:bg-brass-200 text-brass-900 text-xs font-bold transition">
+                        <i class="fa-solid fa-xmark mr-1"></i> Cancel Edit
+                    </button>
+                </div>
+                <p id="account-form-subtitle" class="text-xs text-stone-500 mb-4">New accounts appear immediately in General Journal dropdowns, General Ledger, Trial Balance, and Financial Statements.</p>
+
+                <form id="add-account-form" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+                    <input type="hidden" id="editing-original-code" value="">
+
+                    <div class="lg:col-span-2">
+                        <label class="block text-xs font-bold text-stone-600 mb-1">Account Code <span class="text-pine-600 font-semibold">(Auto)</span></label>
+                        <input type="text" id="acc-code" readonly title="Automatically generated based on selected classification" class="w-full px-3 py-2 rounded-xl border border-stone-200 bg-stone-100 text-pine-800 text-sm font-extrabold font-mono cursor-not-allowed">
+                    </div>
+
+                    <div class="lg:col-span-3">
+                        <label class="block text-xs font-bold text-stone-600 mb-1">Account Name <span class="text-rose-500">*</span></label>
+                        <input type="text" id="acc-name" required maxlength="80" placeholder="e.g., Commercial Bank Checking" class="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm focus:border-pine-700 outline-none">
+                    </div>
+
+                    <div class="lg:col-span-3">
+                        <label class="block text-xs font-bold text-stone-600 mb-1">Account Classification</label>
+                        <select id="acc-full-type" onchange="onAccountClassificationChange()" class="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm font-semibold bg-white focus:border-pine-700 outline-none">
+                            <option value="Assets|Current Assets">Current Assets (1xx - Assets)</option>
+                            <option value="Assets|Fixed Assets">Fixed Assets (1xx - Assets)</option>
+                            <option value="Liabilities|Current Liabilities">Current Liabilities (2xx - Liabilities)</option>
+                            <option value="Liabilities|Long-Term Liabilities">Long-Term Liabilities (2xx - Liabilities)</option>
+                            <option value="Equity|Shareholders Equity">Shareholders' Equity (3xx - Equity)</option>
+                            <option value="Revenue|Operating Revenue">Operating Revenue (4xx - Revenue)</option>
+                            <option value="Expenses|Cost of Goods Sold">Cost of Goods Sold (5xx - Expenses)</option>
+                            <option value="Expenses|Operating Expenses">Operating Expenses (5xx - Expenses)</option>
+                        </select>
+                    </div>
+
+                    <div class="lg:col-span-2">
+                        <label class="block text-xs font-bold text-stone-600 mb-1">Normal Balance</label>
+                        <select id="acc-nature" class="w-full px-3 py-2 rounded-xl border border-stone-300 text-sm font-bold bg-white focus:border-pine-700 outline-none">
+                            <option value="Debit">Debit</option>
+                            <option value="Credit">Credit</option>
+                        </select>
+                    </div>
+
+                    <div class="lg:col-span-2">
+                        <button type="submit" id="acc-submit-btn" class="w-full py-2.5 px-4 rounded-xl bg-pine-800 hover:bg-pine-700 text-white font-bold text-sm transition flex items-center justify-center gap-1.5 shadow-sm">
+                            <i class="fa-solid fa-plus"></i>
+                            <span>Add Account</span>
+                        </button>
+                    </div>
+                </form>
+            </div>
+
+            <!-- Chart of Accounts directory -->
+            <div class="mm-panel">
+                <div class="mm-panel-head flex-wrap">
+                    <div>
+                        <span class="company-name-ref text-xs font-extrabold text-pine-700 block mb-0.5">Horizon Trading & Supplies Co.</span>
+                        <div class="mm-panel-title">Master Chart of Accounts</div>
+                        <p class="mm-panel-sub">Edit or delete accounts — accounts with posted journal entries are protected from deletion to maintain ledger integrity</p>
+                    </div>
+                    <div class="flex items-center gap-2 no-print">
+                        <div class="relative">
+                            <i class="fa-solid fa-magnifying-glass absolute left-3 top-1/2 -translate-y-1/2 text-stone-400 text-xs"></i>
+                            <input type="text" id="accounts-search" oninput="renderChartOfAccounts()" placeholder="Search code or name..." class="pl-8 pr-3 py-2.5 text-xs w-44">
+                        </div>
+                        <span id="accounts-count-badge" class="px-3 py-1.5 rounded-full bg-pine-50 text-pine-800 text-xs font-extrabold">12 Accounts</span>
+                    </div>
+                </div>
+                <div id="accounts-tbody" class="mm-acc-grid"></div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- Footer -->
+    <footer class="no-print" style="padding:20px 28px">
+        <div class="flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-stone-500" style="max-width:1240px;margin:0 auto">
+            <div class="flex items-center gap-2"><svg class="mm-mark mm-mark-sm" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#0E5B45"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#B98A2F"/></svg><span class="mm-footer-word">Money Mind</span> · <span class="company-name-ref font-bold text-pine-800">Horizon Trading & Supplies Co.</span> — Interactive Accounting System</div>
+            <div class="flex items-center gap-3">
+                <button type="button" onclick="toggleQrModal(true)" class="text-pine-700 hover:text-pine-900 font-bold inline-flex items-center gap-1 underline">
+                    <i class="fa-solid fa-qrcode"></i> Customer Dashboard QR
+                </button>
+                <span>| All data is saved automatically in your browser</span>
+            </div>
+        </div>
+    </footer>
+    </div>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- APPLICATION LOGIC (JAVASCRIPT)                                        -->
+    <!-- ===================================================================== -->
+    <script src="app.js?v=20261221c"></script>
+    <script src="assets/motion.js?v=20261221c"></script>
+<script src="mm-cloud.js?v=20261221c" data-edition="multi"></script>
+</body>
+</html>
