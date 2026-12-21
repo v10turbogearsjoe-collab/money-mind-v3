@@ -266,6 +266,14 @@ window.mmValidateBook = function (raw) {
 
         // ---- Accounts (cap 500, dedupe codes keeping the first) ----
         var rawAccounts = toArr(raw.accounts, 'accounts');
+        // Firebase cannot store []: accountsEmpty:true with no accounts
+        // child is a valid empty chart, not dropped. Both together is a
+        // counted coercion (rules forbid the pair; accounts wins).
+        if (rawAccounts === null && raw.accountsEmpty === true) rawAccounts = [];
+        if (rawAccounts !== null && raw.accountsEmpty === true) {
+            dropped.coercions++;
+            err('accounts: accounts and accountsEmpty both present, flag ignored');
+        }
         if (rawAccounts === null) {
             dropped.malformed++;
             err('accounts: not an array');
@@ -336,6 +344,10 @@ window.mmValidateBook = function (raw) {
         // Firebase cannot store []: an empty journal round-trips as
         // entriesEmpty:true with no entries child. That is valid, not dropped.
         if (rawEntries === null && raw.entriesEmpty === true) rawEntries = [];
+        if (rawEntries !== null && raw.entriesEmpty === true) {
+            dropped.coercions++;
+            err('entries: entries and entriesEmpty both present, flag ignored');
+        }
         if (rawEntries === null) {
             dropped.malformed++;
             err('entries: not an array');

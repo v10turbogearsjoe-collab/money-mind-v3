@@ -297,3 +297,200 @@ paused until author/admin acts (deliberate, see H1); count/size/
 content-equality limits from cycle-1 are unchanged (no
 `numChildren()` in RTDB rules); admin/owner current-slot
 clear + re-snapshot remains by design for squat recovery.
+
+## Cycle-4 must-fix (2026-12-21 confirmation audit + live bugs)
+Live bug 1: a cloud doc with `entriesEmpty:true` and no `versionKey`
+(v2, 12 accounts, empty journal) quarantined 1 record on every load
+because `adopt()` validated without `entriesEmpty`. Every
+`validateBook` call site now passes it (whole-book calls already
+carried it); a missing/mismatched `versionKey` is metadata only —
+migrated silently through the `legacy` snapshot slot, never counted,
+quarantined, or held. Quarantine toasts now name the first validator
+reason(s). A quarantine backup too large to store (or storage
+blocked) leaves a persisted incomplete flag: the warning repeats on
+load/review, export is offered first, and acknowledging needs an
+extra explicit confirm naming the records as NOT backed up
+(force-overwrite likewise).
+Live bug 2 (snapshot FAILED after a save): the post-commit snapshot
+bound meta/history `updatedAt` to the transaction result's
+client-estimated server time, which can differ by milliseconds from
+the stored server value rules compare against, denying the snapshot
+while the audit row landed. `attemptPush` now re-reads the committed
+doc and `ensureSnapshot` aligns to the server-read doc before
+writing, verifies any existing slot (meta fp, history content fp
+where readable, audit action/fp) fail-closed, fills only missing
+parts reusing the slot's action label, and surfaces the real write
+error in the toast. Legacy v2 → v3 and fresh v1 → v2 both snapshot
+before replace (client + rules) and no longer pause.
+Forgery/deletion: the data doc carries content `fp`; rules bind
+meta/audit/history `fp`, version, author, `updatedAt`, and
+action/snapshotBy agreement where expressible, and snapshot-before-
+replace now requires the previous slot's meta/audit to match the doc
+being replaced (not mere existence). A matched CURRENT slot is
+undeletable while current, so a multi-path update cannot delete the
+backup in the same write that replaces the data (rules see pre-write
+state); only a provably mismatched/incomplete current slot can be
+cleared + re-snapshotted, and a content-forged slot under matched
+meta needs the panel's export + allow-next-save path, after which it
+is non-current and clearable. Admin/owner can clear any non-current,
+next-version (matched-looking or not), legacy, or unverified slot
+from the History panel — confirms name slot version/author — and
+audit rows prune only after their history+meta are gone
+(append-only otherwise); unverified snapshots are panel-verified and
+clearable, never prune-immortal. Panel/restore/prune verify meta vs
+content and audit action/fp.
+Counts/timestamps/echo/QR: RTDB index-key regex caps accounts
+0–499, entries 0–9999, lines 0–49 on every book node
+(data/history/shared/books, both editions; meta counts capped too),
+slot ids pattern-bound. Server-timestamp fields are bounded to
+`now + 5000` (client writes all use server time; QR `expiresAt`
+keeps its 35-minute cap; commit/mirror spacing keeps `updatedAt`
+strictly increasing). Own-echo ignore requires device AND author
+match. QR shared nodes carry `edition` (required on create): a
+company QR stops being readable the moment its owner is removed and
+a removed member cannot mirror-update it; old nodes without
+`edition` stay readable until their 30-minute expiry. The token is
+persisted per edition+uid, restored or revoked on reload, and
+revoked (tombstone + delete) on logout; the company admin can
+tombstone/delete any shared token.
+Deploy order: redeploy rules FIRST, then push code immediately
+back-to-back, then hard-refresh; do not test between. Brief window:
+old clients' saves/QR creates are denied fail-closed (new rules
+require data/audit `fp` and shared `edition`; new code against old
+rules is likewise rejected by `$other:false`). Pre-existing
+oversized docs (>500 accounts / >10,000 entries / >50 lines in any
+book) will fail writes/snapshots until trimmed or exported — the
+validator quarantines the excess on adopt. After deploy smoke-test:
+legacy doc loads with no quarantine toast, one save (snapshot +
+audit land, next save not paused), History panel shows the current
+slot verified, QR scan-then-edit, logout kills the QR.
+Remaining residuals (honest): rules cannot hash content, so an
+author/admin who forges their own snapshot content AND meta/audit
+`fp` consistently cannot be fully prevented without a backend —
+detection happens on restore/prune/panel verification, the forged
+slot cannot satisfy snapshot-before-replace once its meta/audit
+disagree with the doc, and it is clearable once non-current (or via
+export + allow while current). Admin/owner can still delete
+non-current backups (panel confirm names the slot). A pre-cycle-4
+QR node without `edition` survives member removal until expiry
+(≤30 min). Count caps are index-key caps: sparse keys within range
+are still possible, bounded by the 4.5MB client guard and validator.
+No push/deploy was done by the cycle-4 fix itself.
+
+## Cycle-5 must-fix (2026-12-21 re-audit cycle-2 HIGHs)
+H1: company `history/$id` is readable by members (role admin/member;
+no parent list read), audit stays admin/author (`by`/`snapshotBy`)
+readable, multi owner reads own history as before. `attemptPush`
+now verifies the current slot's history CONTENT fingerprint via
+`ensureSnapshot` before EVERY overwrite (not only when
+`snapshotPending` is set), fail-closed on unreadable/mismatch with
+the admin History clear + re-snapshot / export + allow path named;
+the transaction version check closes the race after verification
+and existing slots are create-only. A forged slot under matched
+meta therefore blocks a member overwrite instead of being silently
+passed on meta alone. Trade-off: members can read past company
+books in history (they can already read current books).
+H2: `ensureSnapshot` snapshots the CANONICAL book — validator-clean
+content and counts (over-cap names truncated, invalid-subCategory
+accounts out, empty other-type books omitted), preserving
+version/businessType and valid by/device/updatedAt; missing/invalid
+by/device/updatedAt become placeholders (`legacy-unknown` /
+2020-01-01 sentinel) that rules bind ONLY for the missing/invalid
+case, and a wrong-`fp` doc migrates through the legacy slot.
+`accountsEmpty` mirrors `entriesEmpty`: rules forbid
+entries+entriesEmpty and accounts+accountsEmpty together on
+data/books/shared/history (XOR everywhere), and empty accounts save
+as `accountsEmpty:true`. Canonical snapshot therefore always
+succeeds for author/admin/owner — no waiver slot needed; raw
+dropped records remain protected by the quarantine hold
+(export/acknowledge before any overwrite). A member still cannot
+snapshot another author's (or a missing-author legacy) slot: that
+pauses saving until author/admin acts, it never bricks.
+H3: pre-edition QR nodes are dead — shared read requires `edition`
+present, update requires existing edition equality (no relabel, no
+adding edition to a pre-edition node), and read requires
+`now < expiresAt <= now + 2100000` (far-future expiry sanity cap).
+Cheap medium: company `data` read and company-QR owner check are
+role admin/member, not member-node existence.
+Deploy order: redeploy rules FIRST, then push code immediately
+back-to-back, then hard-refresh; do not test between. Rules-first
+is safe for cycle-4 clients (normal saves/QRs keep working;
+pre-edition QRs die at rules deploy, by design). New code against
+old rules fails closed (member history unreadable, placeholders/
+accountsEmpty rejected). After deploy smoke-test: author save then
+a second member save, legacy/no-versionKey doc save (no quarantine
+toast, snapshot lands), admin History panel current slot verified,
+new QR scan-then-edit, old pre-edition QR link dead.
+Remaining residuals: a non-author member cannot read the audit row,
+so a missing audit surfaces as a rules permission denial on
+overwrite (snapshot-before-replace enforces it server-side) until
+author/admin snapshots; canonical snapshots contain cleaned books,
+not raw invalid records (quarantine backup is the raw copy);
+admin/owner slot-clear authority and count/size/content-equality
+limits from earlier cycles are unchanged. No push/deploy was done
+by the cycle-5 fix itself.
+
+## Cycle-6 must-fix (2026-12-21 re-audit cycle-3 HIGHs)
+H1 legacy forge closed: history/meta/audit CREATE for the `legacy`
+slot and the data-write/validate legacy branch are now rules-gated
+to genuinely legacy docs only — version is not an integer 0..1e9
+(non-integer/string/negative/>1e9 included) or `versionKey` is
+missing/mismatched. The versioned slot is symmetric: its CREATE
+and the data-write versioned branch require a valid integer
+version with matching `versionKey`, so a planted mismatched slot
+cannot satisfy an overwrite either. All legacy fp waivers are
+removed: the trio fp binds to the committed doc's `fp` whenever it
+is well-formed (waived only when missing/malformed), and the legacy
+branch's fp clause is that same check instead of `true`. Slot-delete
+fp exemptions for `legacy` are removed, so an fp-mismatched legacy
+slot is clearable by admin/owner while current; a matched current
+slot remains undeletable.
+Client: `mmDocKey` keys on version/versionKey validity only and
+ignores fp, so a wrong-fp doc stays on its versioned slot instead
+of escaping to legacy. `ensureSnapshot` splits canonFp (canonical
+content) from slotFp (stored doc fp when well-formed, else
+canonFp): the trio carries slotFp over canonical content, and
+`verifyExisting` accepts exactly the known meta-fp != content-fp
+mismatch (content must hash to canonFp; forged content still
+fails closed). The panel's metaMatches/recovery special-cases that
+known mismatch — no Clear loop against a slot rules will not
+delete — and the backup is marked UNVERIFIED in the panel and on
+restore while migration completes; the next commit writes a
+correct fp.
+H2 version-jump brick closed in all 6 places (data `.write` +
+`.validate` + version-child `.validate`, both editions): old
+missing/non-numeric/negative/>1e9 -> new === 1; numeric float in
+range -> floor+1 (`old - old%1 + 1`); valid int -> old+1; new is
+capped at 1e9. At old = 1e9 no further save can commit by design:
+the client stops with an explicit toast (the v1e9 snapshot still
+lands, edits stay local), the panel shows the cap, and recovery is
+export + project-owner reset of the data node in the Firebase
+console (rules deny any in-app reset), then a fresh save as v1,
+clearing any old v1 slot in History if it blocks.
+H3: `mmDocKey` is legacy unless version is an integer 0..1e9 and
+`versionKey === 'v'+version`; the rules legacy condition matches
+exactly, including non-integer versions.
+Cheap mediums: attemptPush/ensureSnapshot cloud reads time out
+(8s/6s/4s) into the existing snapshot-held fail-closed path
+instead of hanging offline; an edition-denied QR mirror (pre-edition
+node, removed member, expired/revoked) clears the persisted token
+so reloads stop resurrecting the dead link — a live same-edition
+own node read back means the denial was something else and the
+token is kept.
+Deploy order: redeploy rules FIRST, then push code immediately
+back-to-back, then hard-refresh; do not test between. Rules-first
+is fail-closed for old clients (honest saves keep working; a
+wrong-fp or fp-mismatched legacy snapshot pauses until the new
+client lands). After deploy smoke-test: author save, second member
+save, legacy/no-versionKey doc save (snapshot lands, next save not
+paused), admin History panel current slot verified (or UNVERIFIED
+wrong-fp note with no recovery loop), QR scan-then-edit, and a
+fresh QR after any dead-link toast. No push/deploy was done by the
+cycle-6 fix itself.
+Remaining residuals: rules still cannot hash content, so an
+author/admin forging their own snapshot content with meta/audit fp
+bound to the doc fp is detected by client content verification
+(ensureSnapshot/panel/restore), not prevented server-side; a
+wrong-fp backup is UNVERIFIED by construction until the next
+commit; count/size/content-equality limits from earlier cycles are
+unchanged. Rules file is 217,956 bytes (< 256 KiB).

@@ -273,6 +273,14 @@ window.mmValidateBook = function (raw) {
 
         // ---- Accounts (cap 500, dedupe codes keeping the first) ----
         var rawAccounts = toArr(raw.accounts, 'accounts');
+        // Firebase cannot store []: accountsEmpty:true with no accounts
+        // child is a valid empty chart, not dropped. Both together is a
+        // counted coercion (rules forbid the pair; accounts wins).
+        if (rawAccounts === null && raw.accountsEmpty === true) rawAccounts = [];
+        if (rawAccounts !== null && raw.accountsEmpty === true) {
+            dropped.coercions++;
+            err('accounts: accounts and accountsEmpty both present, flag ignored');
+        }
         if (rawAccounts === null) {
             dropped.malformed++;
             err('accounts: not an array');
@@ -343,6 +351,10 @@ window.mmValidateBook = function (raw) {
         // Firebase cannot store []: an empty journal round-trips as
         // entriesEmpty:true with no entries child. That is valid, not dropped.
         if (rawEntries === null && raw.entriesEmpty === true) rawEntries = [];
+        if (rawEntries !== null && raw.entriesEmpty === true) {
+            dropped.coercions++;
+            err('entries: entries and entriesEmpty both present, flag ignored');
+        }
         if (rawEntries === null) {
             dropped.malformed++;
             err('entries: not an array');
@@ -501,7 +513,7 @@ function showConfirmModal(title, message, onConfirm, onCancel) {
 // hold in attemptPush/flushPush/mirror) so a sanitized state can
 // never silently overwrite quarantined records. Accumulates with
 // any earlier backup instead of replacing it.
-function mmPreserveQuarantine(raw, dropped, source) {
+function mmPreserveQuarantine(raw, dropped, source, errors) {
     window.mmQuarantineHold = true;
     try {
         const mmAt = STORAGE_KEYS.ENTRIES.indexOf('@');
@@ -517,22 +529,45 @@ function mmPreserveQuarantine(raw, dropped, source) {
             : { at: Date.now(), source, dropped, raw });
         if (payload.length < 2000000) localStorage.setItem('mm_quarantine' + mmSuf, payload);
         else {
-            // Too large to preserve locally: never silent. The hold
-            // still applies; acknowledging would lose these records.
+            // Too large to preserve locally: never silent. Persist an
+            // incomplete flag (mm-cloud repeats the warning on load
+            // and demands an extra explicit acknowledge naming the
+            // records as NOT backed up).
+            try {
+                localStorage.setItem('mm_quarantine_incomplete' + mmSuf, JSON.stringify({
+                    at: Date.now(), source, dropped,
+                    reason: (errors && errors[0]) || ''
+                }));
+            } catch (e3) {}
             showToast('WARNING: the quarantine backup was TOO LARGE to store on this device' +
                 (previous ? ' (the earlier backup was kept; these newest records are not in it)'
                           : ' (no local backup of these records exists)') +
                 '. Cloud saving stays paused — do NOT acknowledge until the records are safely exported elsewhere.', 'error');
         }
     } catch (e) {
+        try {
+            const mmAt2 = STORAGE_KEYS.ENTRIES.indexOf('@');
+            const mmSuf2 = mmAt2 >= 0 ? STORAGE_KEYS.ENTRIES.slice(mmAt2) : '';
+            if (mmSuf2) localStorage.setItem('mm_quarantine_incomplete' + mmSuf2, JSON.stringify({
+                at: Date.now(), source, dropped, reason: (errors && errors[0]) || ''
+            }));
+        } catch (e3) {}
         try { showToast('WARNING: the quarantine backup could not be stored on this device (storage full/blocked). Cloud saving stays paused — do NOT acknowledge until the records are safely exported elsewhere.', 'error'); } catch (e2) {}
     }
+}
+// First validator reason(s) for quarantine toasts (mirrors mm-cloud).
+function mmQuarantineReasonText(errors) {
+    const list = (Array.isArray(errors) ? errors : []).filter(e => typeof e === 'string' && e);
+    if (!list.length) return '';
+    return ' Reason: ' + list.slice(0, 3).join('; ') +
+        (list.length > 3 ? ' (+' + (list.length - 3) + ' more)' : '') + '.';
 }
 
 function loadSystemData() {
     let loadFailed = false;
     let emptyGuarded = false;
     let droppedTotal = 0;
+    const loadErrors = [];
     const rawCount = v => (Array.isArray(v) ? v.length
         : (v && typeof v === 'object' ? Object.keys(v).length : 0));
     try {
@@ -557,6 +592,7 @@ function loadSystemData() {
             entries: parsedEnt ?? tpl.entries
         });
         droppedTotal += window.mmDroppedTotal(validated.dropped);
+        (validated.errors || []).forEach(e => loadErrors.push(e));
         let nextCompany = validated.book.companyInfo.name
             ? validated.book.companyInfo
             : { name: tpl.companyName, tagline: validated.book.companyInfo.tagline || tpl.tagline };
@@ -584,8 +620,9 @@ function loadSystemData() {
             ['trading', 'service', 'manufacturing'].forEach(type => {
                 if (!Object.prototype.hasOwnProperty.call(parsedBooks, type)) return;
                 const rawBook = parsedBooks[type];
-                const v = window.mmValidateBook(rawBook);
+                const v = window.mmValidateBook(rawBook); // entriesEmpty rides along
                 droppedTotal += window.mmDroppedTotal(v.dropped);
+                (v.errors || []).forEach(e => loadErrors.push(type + ' books: ' + e));
                 if (v.book.accounts.length === 0
                     && rawBook && typeof rawBook === 'object'
                     && (rawCount(rawBook.accounts) > 0 || rawCount(rawBook.entries) > 0)) {
@@ -647,14 +684,14 @@ function loadSystemData() {
             accounts: localStorage.getItem(STORAGE_KEYS.ACCOUNTS),
             entries: localStorage.getItem(STORAGE_KEYS.ENTRIES),
             books: localStorage.getItem(STORAGE_KEYS.BOOKS)
-        }, Math.max(droppedTotal, 1), loadFailed ? 'damaged local cache' : 'local cache');
+        }, Math.max(droppedTotal, 1), loadFailed ? 'damaged local cache' : 'local cache', loadErrors);
     }
     if (loadFailed) {
         showToast('Saved data on this device was damaged, so the sample books were loaded instead. Nothing was half-loaded, and cloud saving is held until you export/acknowledge the quarantine backup.', 'error');
     } else if (emptyGuarded) {
-        showToast(`Saved books on this device were empty or invalid and were NOT loaded over your books (${droppedTotal} record(s) quarantined). Nothing was overwritten; cloud saving is held until you export/acknowledge.`, 'error');
+        showToast(`Saved books on this device were empty or invalid and were NOT loaded over your books (${droppedTotal} record(s) quarantined).${mmQuarantineReasonText(loadErrors)} Nothing was overwritten; cloud saving is held until you export/acknowledge.`, 'error');
     } else if (droppedTotal > 0) {
-        showToast(`Some saved records were invalid and were quarantined (${droppedTotal} dropped/fixed) so they cannot break your books. Cloud saving is held until you export/acknowledge.`, 'error');
+        showToast(`Some saved records were invalid and were quarantined (${droppedTotal} dropped/fixed) so they cannot break your books.${mmQuarantineReasonText(loadErrors)} Cloud saving is held until you export/acknowledge.`, 'error');
     }
 }
 
@@ -741,8 +778,8 @@ function normalizeBook(book) {
         // saving — otherwise saveSystemData() right after the switch
         // pushes the sanitized book over the quarantined records.
         console.warn('Money Mind: quarantined invalid records', validated);
-        mmPreserveQuarantine(book, droppedTotal, 'type-switch books');
-        showToast(`Some records in those books were invalid and were quarantined (${droppedTotal} dropped/fixed). Cloud saving is held until you export/acknowledge via the Quarantine button.`, 'error');
+        mmPreserveQuarantine(book, droppedTotal, 'type-switch books', validated.errors);
+        showToast(`Some records in those books were invalid and were quarantined (${droppedTotal} dropped/fixed).${mmQuarantineReasonText(validated.errors)} Cloud saving is held until you export/acknowledge via the Quarantine button.`, 'error');
     }
     return out;
 }
