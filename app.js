@@ -609,6 +609,21 @@ function loadSystemData() {
         showToast(`Saved books on this device were empty or invalid and were NOT loaded over your books (${droppedTotal} record(s) quarantined). Nothing was overwritten.`, 'error');
     } else if (droppedTotal > 0) {
         showToast(`Some saved records were invalid and were quarantined (${droppedTotal} dropped/fixed) so they cannot break your books.`, 'error');
+        // Preserve raw + hold cloud saving (mm-cloud enforces the hold)
+        // so the cleaned state cannot permanently overwrite the records.
+        try {
+            const mmAt = STORAGE_KEYS.ENTRIES.indexOf('@');
+            const mmSuf = mmAt >= 0 ? STORAGE_KEYS.ENTRIES.slice(mmAt) : '';
+            if (mmSuf) {
+                const payload = JSON.stringify({ at: Date.now(), source: 'local cache', dropped: droppedTotal,
+                    raw: { company: localStorage.getItem(STORAGE_KEYS.COMPANY),
+                        accounts: localStorage.getItem(STORAGE_KEYS.ACCOUNTS),
+                        entries: localStorage.getItem(STORAGE_KEYS.ENTRIES),
+                        books: localStorage.getItem(STORAGE_KEYS.BOOKS) } });
+                if (payload.length < 2000000) localStorage.setItem('mm_quarantine' + mmSuf, payload);
+                window.mmQuarantineHold = true;
+            }
+        } catch (e) {}
     }
 }
 
@@ -1442,6 +1457,10 @@ document.getElementById('add-account-form').addEventListener('submit', function(
         const idx = accounts.findIndex(a => a.code === originalCode);
         if (idx !== -1) {
             const prevOpening = accounts[idx].openingBalance;
+            if (prevOpening && Number(prevOpening) !== 0 && normalBalance !== accounts[idx].normalBalance) {
+                showToast(`Cannot flip the normal balance of "${accounts[idx].name}": it has an opening balance (${formatMoney(prevOpening)}) that would silently invert. Clear the opening balance first (admin/import) or create a new account.`, 'error');
+                return;
+            }
             accounts[idx] = { code, name, category, subCategory, normalBalance, statement };
             if (prevOpening !== undefined && prevOpening !== null) accounts[idx].openingBalance = prevOpening;
             if (code !== originalCode) {
@@ -1487,6 +1506,10 @@ function confirmDeleteAccount(code) {
         return;
     }
 
+    if (acc.openingBalance && Number(acc.openingBalance) !== 0) {
+        showToast(`Cannot delete "${acc.name}": it carries an opening balance (${formatMoney(acc.openingBalance)}). Deleting it would destroy that balance and unbalance the books.`, 'error');
+        return;
+    }
     const usedInEntries = entries.filter(ent => ent.lines.some(l => l.accountCode === code));
     if (usedInEntries.length > 0) {
         const entryIds = usedInEntries.map(e => e.id).join(', ');
@@ -2459,12 +2482,17 @@ function confirmDeleteEntry(entryId) {
 }
 
 function confirmResetSampleData() {
+    if (window.mmRole === 'member') {
+        showToast('Only the company admin can restore sample data over the shared books. Ask the admin — a backup snapshot is kept of every save.', 'error');
+        return;
+    }
     const tpl = BUSINESS_TEMPLATES[businessType] || BUSINESS_TEMPLATES.trading;
     showConfirmModal(
         'Restore Sample Data',
         `This will replace your current journal entries with the default ${tpl.label} sample entries. Do you wish to continue?`,
         () => {
             entries = JSON.parse(JSON.stringify(tpl.entries));
+            window.mmAuditAction = 'reset-sample';
             saveSystemData();
             refreshAllViews();
             showToast(`${tpl.label} sample journal data restored successfully.`, 'success');
@@ -2473,11 +2501,16 @@ function confirmResetSampleData() {
 }
 
 function confirmClearAllEntries() {
+    if (window.mmRole === 'member') {
+        showToast('Only the company admin can clear all journal entries in the shared books. Ask the admin — a backup snapshot is kept of every save.', 'error');
+        return;
+    }
     showConfirmModal(
         'Clear All Journal Entries',
         'All recorded entries will be deleted so you can start fresh with your own company transactions. Are you sure?',
         () => {
             entries = [];
+            window.mmAuditAction = 'clear-all';
             saveSystemData();
             refreshAllViews();
             showToast('General Journal cleared. You may now record your own entries.', 'info');
@@ -2881,7 +2914,7 @@ async function buildExpiringDashboardUrl() {
     qrLastError = '';
     qrDataFingerprint = currentDataFingerprint();
     const sep = base.includes('?') ? '&' : '?';
-    currentQrUrl = `${base}${sep}exp=${qrExpiresAt}#d=${encodeURIComponent(token)}`;
+    currentQrUrl = `${base}${sep}exp=${qrExpiresAt}#d=${encodeURIComponent(token)}${window.mmSharedOwner ? '&o=' + encodeURIComponent(window.mmSharedOwner) : ''}`;
     return currentQrUrl;
 }
 
@@ -2889,11 +2922,10 @@ function updateQrCountdown() {
     const el = document.getElementById('qr-countdown');
     if (!el) return;
     if (qrDataFingerprint && currentDataFingerprint() !== qrDataFingerprint) {
-        // Numbers changed since this QR was made — reissue it so
-        // the code on screen always carries the latest data.
-        regenerateQrCode();
-        showToast('QR updated with your latest numbers.', 'info');
-        return;
+        // Numbers changed: the SAME token/node updates live via mirror;
+        // never rotate on edit — scanned phones must not be kicked off.
+        qrDataFingerprint = currentDataFingerprint();
+        if (typeof window.mmMirrorShared === 'function') window.mmMirrorShared();
     }
     const left = qrExpiresAt - Date.now();
     if (left <= 0) {
@@ -2948,8 +2980,25 @@ function toggleQrModal(show) {
     }
 }
 
+let qrUrlTimer = null;
+function mmQrUrlChanged() {
+    // Typing in the URL field must not rotate the token per keystroke:
+    // debounce, then rebuild the link around the same live token.
+    clearTimeout(qrUrlTimer);
+    qrUrlTimer = setTimeout(regenerateQrCode, 800);
+}
 let qrBuildToken = 0;
+let qrBuilding = false, qrQueued = false;
 async function regenerateQrCode() {
+    if (qrBuilding) { qrQueued = true; return; } // serialize builds
+    qrBuilding = true;
+    try { await regenerateQrCodeInner(); }
+    finally {
+        qrBuilding = false;
+        if (qrQueued) { qrQueued = false; regenerateQrCode(); }
+    }
+}
+async function regenerateQrCodeInner() {
     const token = ++qrBuildToken;
     const container = document.getElementById('qrcode-canvas-container');
     const targetUrl = await buildExpiringDashboardUrl();

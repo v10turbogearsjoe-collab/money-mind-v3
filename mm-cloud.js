@@ -3,9 +3,10 @@
    or "company" (one shared workspace for one company's staff).
    v3 hardening (audit 2026-12-21): version-checked writes, dirty-flag defer,
    server timestamps, validated adopt, expiring invite codes.
-   Round-2 (re-audit 2026-12-21): edition-scoped cache/base/dirty keys,
-   persisted dirty flag + content fingerprint (no device-clock arbitration),
-   refused adopt never advances base or clears dirty. */
+   Round-2: edition-scoped keys, dirty+fingerprint arbitration, refused
+   adopt never advances base. Round-3: history snapshots + append-only
+   audit, per-tab dirty/backup (cross-tab safe), quarantine hold, QR
+   tombstones + same-token updates, offline enter from cache. */
 (function () {
   const ED = document.currentScript.dataset.edition === 'company' ? 'company' : 'multi';
   /* ===== CONFIG — Money Mind v3 Firebase project (money-mind-v3).
@@ -26,7 +27,9 @@
   const auth = isDash ? null : firebase.auth();
   const $ = id => document.getElementById(id);
   const arr = v => Array.isArray(v) ? v : (v && typeof v === 'object' ? Object.values(v) : []);
-  const me = Math.random().toString(36).slice(2);
+  const me = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join(''); // tab/device id, 128-bit
+  let myRole = ''; window.mmRole = ''; window.mmQuarantineHold = false;
+  let auditAction = 'save'; // app sets window.mmAuditAction for destructive/restore saves
   const newCode = () => [...crypto.getRandomValues(new Uint8Array(10))].map(b => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 32]).join('');
   const SV = () => firebase.database.ServerValue.TIMESTAMP; // server clock, never the device clock
   const verOf = d => (d && typeof d.version === 'number' && isFinite(d.version)) ? Math.floor(d.version) : 0; // legacy doc = 0
@@ -53,7 +56,23 @@
   // '@<edition>@<uid>', so its stamp is 'mm_last_save@<edition>@<uid>'.
   const sufFor = uid => '@' + ED + '@' + uid;
   const baseKeyFor = uid => 'mm_base_version' + sufFor(uid);
-  const dirtyKeyFor = uid => 'mm_dirty' + sufFor(uid);
+  // Round-3 cross-tab: dirty flag + full backup are PER TAB. Two tabs of
+  // the same edition/account share the cache keys, so a single dirty key
+  // let tab B's clean adopt clear tab A's unsaved-work flag and overwrite
+  // its cache. Per-tab keys + a per-tab doc backup make that impossible:
+  // a tab only ever clears its own flag, and its books survive in its
+  // backup even if another tab overwrites the shared cache.
+  const dirtyPrefixFor = uid => 'mm_dirty' + sufFor(uid);
+  const dirtyKeyFor = uid => dirtyPrefixFor(uid) + '@' + me;
+  const dirtyDocKeyFor = uid => 'mm_dirty_doc' + sufFor(uid) + '@' + me;
+  const presenceKeyFor = (uid, tab) => 'mm_tab' + sufFor(uid) + '@' + tab;
+  const quarantineKeyFor = uid => 'mm_quarantine' + sufFor(uid);
+  const roleKeyFor = uid => 'mm_role' + sufFor(uid);
+  const isLiveTab = (uid, tab) => {
+    if (!tab || tab === me) return false;
+    try { const t = Number(localStorage.getItem(presenceKeyFor(uid, tab))); return t > 0 && Date.now() - t < 7000; }
+    catch (e) { return false; }
+  };
   // Original (unsuffixed) local-cache keys, captured before enter() suffixes them.
   // enter() must always derive suffixed keys from these, never append twice:
   // a second enter() used to double-suffix, load defaults, and (with a recent
@@ -80,31 +99,118 @@
   window.onload = null; // the old start-up ran before login; start-up now happens after login
   // Public dashboard link (no login): random token + the QR's 30-minute window, mirrored to shared/<token>.
   let token = '', tokenExp = 0, tokenTimer = null, mirrorFailing = false;
-  // Clean snapshot of the books doc (no version/updatedAt yet). JSON round-trip
-  // strips undefined/functions and turns NaN/Infinity into null, so no field
-  // Firebase rejects can ride along.
-  const cleanDoc = () => {
-    const doc = JSON.parse(JSON.stringify({ businessType, companyInfo, accounts, entries,
-      books: (typeof booksByType !== 'undefined' ? booksByType : {}),
-      by: (auth && auth.currentUser) ? auth.currentUser.uid : '', device: me }));
-    // Firebase cannot store an empty array (it becomes null/absent), so an
-    // empty journal is written as entriesEmpty:true with no entries child.
-    // Rules require accounts + (entries or entriesEmpty), which blocks a
-    // minimal-doc overwrite while still allowing fresh/delete-all books.
+  // ---- Quarantine hold (round-3) ----
+  // Records the validator drops/truncates/coerces are preserved verbatim
+  // in a local backup and cloud saving is HELD until the user exports or
+  // explicitly acknowledges — the sanitized state must never silently
+  // overwrite the cloud copy that still contains those records.
+  function updateQuarantineBtn() {
+    const b = $('mm-quar');
+    if (b) b.classList.toggle('hidden', !window.mmQuarantineHold);
+  }
+  function holdQuarantine(raw, dropped, source) {
+    if (isDash || !enteredUid || !dropped) return;
+    window.mmQuarantineHold = true;
+    try {
+      const payload = JSON.stringify({ at: Date.now(), source, dropped, raw });
+      if (payload.length < 2000000) localStorage.setItem(quarantineKeyFor(enteredUid), payload);
+    } catch (e) {}
+    updateQuarantineBtn();
+    toast(dropped + ' invalid record(s) were quarantined (' + source + '). Cloud saving is paused so they are not permanently deleted. Export the backup or acknowledge to resume saving.',
+      'error', { label: 'Review', onClick: () => window.mmReviewQuarantine() });
+  }
+  window.mmExportQuarantine = function () {
+    try {
+      const raw = enteredUid && localStorage.getItem(quarantineKeyFor(enteredUid));
+      if (!raw) { toast('No quarantine backup on this device.', 'info'); return false; }
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([raw], { type: 'application/json' }));
+      a.download = 'money-mind-quarantine-backup.json';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      return true;
+    } catch (e) { toast('Quarantine export failed: ' + ((e && e.message) || e), 'error'); return false; }
+  };
+  window.mmReviewQuarantine = function () {
+    if (confirm('Quarantined records are preserved in a local backup and cloud saving is paused.\n\nOK = Export the backup file now.\nCancel = Choose whether to acknowledge and resume saving.')) {
+      window.mmExportQuarantine();
+      return;
+    }
+    if (confirm('Acknowledge the quarantine and resume cloud saving?\n\nThe next save will overwrite the cloud books with the cleaned books (quarantined records stay only in the local backup). Cancel keeps saving paused.')) {
+      window.mmQuarantineHold = false;
+      updateQuarantineBtn();
+      toast('Quarantine acknowledged. Cloud saving resumed; local backup kept on this device.', 'info');
+      if (typeof window.pushToCloud === 'function') window.pushToCloud();
+    }
+  };
+  // Raw local doc (no sanitization) from globals.
+  const rawDoc = () => JSON.parse(JSON.stringify({ businessType, companyInfo, accounts, entries,
+    books: (typeof booksByType !== 'undefined' ? booksByType : {}),
+    by: (auth && auth.currentUser) ? auth.currentUser.uid : '', device: me }));
+  // Pure canonical form: every book run through the validator, invalid or
+  // empty OTHER types omitted (they bricked every push when shipped
+  // verbatim; omitting preserves the cloud copy and local raw book).
+  // Returns {doc, dropped, badTypes:[...]}. No side effects.
+  function canonicalDoc(doc) {
+    const d = (doc && typeof doc === 'object') ? doc : {};
+    let dropped = 0;
+    const type = BIZ_TYPES.includes(d.businessType) ? d.businessType : 'trading';
+    const cur = validateBook({ companyInfo: d.companyInfo, accounts: d.accounts, entries: d.entries, entriesEmpty: d.entriesEmpty });
+    dropped += cur.dropped || 0;
+    const out = { businessType: type,
+      companyInfo: cur.book ? cur.book.companyInfo : { name: '', tagline: '' },
+      accounts: cur.book ? cur.book.accounts : [],
+      entries: cur.book ? cur.book.entries : [],
+      books: {}, by: d.by || '', device: d.device || me };
+    const badTypes = [];
+    const rawBooks = (d.books && typeof d.books === 'object' && !Array.isArray(d.books)) ? d.books : {};
+    Object.keys(rawBooks).forEach(k => {
+      if (!BIZ_TYPES.includes(k)) { dropped++; return; }
+      if (k === type) return; // top level is authoritative for current type
+      const r = validateBook(rawBooks[k]);
+      dropped += r.dropped || 0;
+      if (!r.book || !r.book.accounts.length) { badTypes.push(k); return; }
+      out.books[k] = r.book;
+    });
+    if (out.accounts.length) out.books[type] = { companyInfo: out.companyInfo, accounts: out.accounts, entries: out.entries };
     const flagEmpty = b => {
       if (!b || typeof b !== 'object') return;
       if (!Array.isArray(b.entries) || !b.entries.length) { delete b.entries; b.entriesEmpty = true; }
       else delete b.entriesEmpty;
     };
-    flagEmpty(doc);
-    Object.values(doc.books || {}).forEach(flagEmpty);
+    flagEmpty(out);
+    Object.values(out.books).forEach(flagEmpty);
+    return { doc: out, dropped, badTypes };
+  }
+  let otherTypeMemo = '';
+  const cleanDoc = () => {
+    const raw = rawDoc();
+    const { doc, dropped, badTypes } = canonicalDoc(raw);
+    if (badTypes.length && !isDash && enteredUid) {
+      const memo = badTypes.join(',') + ':' + dropped;
+      if (memo !== otherTypeMemo) {
+        otherTypeMemo = memo;
+        holdQuarantine(raw.books, dropped || badTypes.length, 'damaged ' + badTypes.join('/') + ' books');
+        toast('Your saved ' + badTypes.join(' and ') + ' books are damaged and were left out of the cloud save so they cannot brick saving. Switch to that type to repair, or reset it from the quarantine review.',
+          'error', { label: 'Reset type', onClick: () => window.mmRepairOtherType(badTypes[0]) });
+      }
+    }
     return doc;
   };
-  // Canonical content fingerprint: sorted keys, missing entries == [],
-  // entriesEmpty stripped, companyInfo normalized — so the same books hash
-  // identically from local globals and from a Firebase round-trip (which may
-  // reorder keys and drop empty arrays). fpHash is a cyrb53 hash of that
-  // fingerprint; only the hash is persisted, never the full doc.
+  // Recovery path for a damaged other-type book: replace ONLY that type
+  // with its template after explicit confirm; raw stays in quarantine.
+  window.mmRepairOtherType = function (type) {
+    if (!BIZ_TYPES.includes(type) || typeof BUSINESS_TEMPLATES === 'undefined') return;
+    if (!confirm('Reset the damaged ' + type + ' books to the sample template?\n\nThe damaged copy stays in the local quarantine backup. Your other books are untouched.')) return;
+    const tpl = BUSINESS_TEMPLATES[type];
+    booksByType[type] = JSON.parse(JSON.stringify({ companyInfo: { name: tpl.companyName, tagline: tpl.tagline }, accounts: tpl.accounts, entries: tpl.entries }));
+    otherTypeMemo = '';
+    if (typeof saveSystemData === 'function') saveSystemData();
+    toast(type + ' books reset to the sample template.', 'info');
+  };
+  // Fingerprint over the POST-VALIDATION canonical doc (round-3): load-time
+  // transforms (trims, coercions, name fill) no longer change the hash, so
+  // a dirty flag written before reload still matches after it.
   const canon = v => Array.isArray(v) ? v.map(canon)
     : (v && typeof v === 'object')
       ? Object.keys(v).sort().reduce((o, k) => { if (v[k] !== undefined) o[k] = canon(v[k]); return o; }, {})
@@ -113,9 +219,12 @@
     companyInfo: { name: String((b && b.companyInfo && b.companyInfo.name) || ''),
       tagline: String((b && b.companyInfo && b.companyInfo.tagline) || '') },
     accounts: arr(b && b.accounts), entries: arr(b && b.entries) });
-  const fingerprint = doc => JSON.stringify(canon({ businessType: doc.businessType, ...normBook(doc),
-    books: Object.keys(doc.books || {}).sort()
-      .reduce((o, k) => { o[k] = normBook(doc.books[k]); return o; }, {}) }));
+  const fingerprint = doc => {
+    const c = canonicalDoc(doc).doc;
+    return JSON.stringify(canon({ businessType: c.businessType, ...normBook(c),
+      books: Object.keys(c.books || {}).sort()
+        .reduce((o, k) => { o[k] = normBook(c.books[k]); return o; }, {}) }));
+  };
   const fpHash = doc => {
     const str = fingerprint(doc);
     let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
@@ -128,77 +237,140 @@
     h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
     return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
   };
-  /* Persisted dirty flag (round-2): written on every local save (app.js
-     saveSystemData funnels into pushToCloud), edition-scoped, holding only
-     {fp: hash of the saved books, base: cloud version the edits sit on}.
-     Cleared ONLY on a committed push of exactly that fingerprint or on a
-     clean adopt. Reload arbitration compares fingerprints + versions;
-     no device clock is ever consulted. */
+  const MAX_DOC_BYTES = 4500000; // doc-size guard: localStorage/RTDB safety
+  const docTooBig = doc => { try { return JSON.stringify(doc).length > MAX_DOC_BYTES; } catch (e) { return true; } };
+  /* Per-tab persisted dirty (round-3): {fp, base, tab} under this tab's
+     own key, plus a full doc backup under this tab's key. Cleared ONLY
+     by this tab on a committed push of exactly that fingerprint (or a
+     clean adopt when no live other tab is dirty). */
+  let bc = null;
+  try { bc = new BroadcastChannel('mm-' + ED); } catch (e) {}
+  const broadcast = msg => { try { if (bc) bc.postMessage({ ...msg, tab: me }); } catch (e) {} };
   function persistDirty() {
     if (isDash || !enteredUid) return;
     try {
+      const doc = cleanDoc();
       localStorage.setItem(dirtyKeyFor(enteredUid),
-        JSON.stringify({ fp: fpHash(cleanDoc()), base: baseVersion }));
+        JSON.stringify({ fp: fpHash(doc), base: baseVersion, tab: me, at: Date.now() }));
+      const payload = JSON.stringify(doc);
+      if (payload.length < 2000000) localStorage.setItem(dirtyDocKeyFor(enteredUid), payload);
+      broadcast({ type: 'dirty' });
     } catch (e) {}
   }
-  function readPersistedDirty(uid) {
+  function readAllPersistedDirty(uid) {
+    const out = [];
     try {
-      const r = JSON.parse(localStorage.getItem(dirtyKeyFor(uid)) || 'null');
-      return (r && typeof r.fp === 'string') ? r : null;
-    } catch (e) { return null; }
+      const prefix = dirtyPrefixFor(uid);
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k || (k !== prefix && !k.startsWith(prefix + '@'))) continue;
+        try {
+          const r = JSON.parse(localStorage.getItem(k) || 'null');
+          if (r && typeof r.fp === 'string') out.push({ ...r, key: k, tab: r.tab || k.slice(prefix.length + 1) || '' });
+        } catch (e) {}
+      }
+    } catch (e) {}
+    return out;
   }
+  function readPersistedDirty(uid) {
+    const all = readAllPersistedDirty(uid);
+    return all.find(r => r.tab === me) || all[0] || null;
+  }
+  const otherLiveDirty = uid => readAllPersistedDirty(uid || enteredUid)
+    .filter(r => isLiveTab(uid || enteredUid, r.tab));
   function clearPersistedDirty(onlyFp) {
     if (!enteredUid) return;
     try {
-      if (onlyFp) { // clear only if the flag still describes exactly what committed
-        const r = readPersistedDirty(enteredUid);
-        if (!r || r.fp !== onlyFp) return;
-      }
-      localStorage.removeItem(dirtyKeyFor(enteredUid));
+      const own = readAllPersistedDirty(enteredUid).filter(r => r.tab === me || !r.tab);
+      own.forEach(r => {
+        if (onlyFp && r.fp !== onlyFp) return;
+        localStorage.removeItem(r.key);
+        localStorage.removeItem(dirtyDocKeyFor(enteredUid));
+      });
+      broadcast({ type: 'clean' });
     } catch (e) {}
   }
-  // QR visitors only ever see the current type's books, never the others.
+  // QR mirror: serialized, same token for edits (viewers are never kicked
+  // by an edit/keystroke), spaced so server updatedAt strictly increases.
+  let mirrorChain = Promise.resolve(), lastMirrorAt = 0;
   const mirror = (sourceDoc, version) => {
-    if (!(token && Date.now() < tokenExp)) return Promise.resolve(false);
-    if (!auth || !auth.currentUser) return Promise.resolve(false);
-    let shared;
-    try {
-      const { books, ...rest } = sourceDoc || cleanDoc();
-      shared = { ...rest, version: version != null ? version : (baseVersion || 0),
-        updatedAt: SV(), owner: auth.currentUser.uid, expiresAt: tokenExp };
-    } catch (e) { mirrorFailed(e); return Promise.resolve(false); }
-    return db.ref('shared/' + token).set(shared)
-      .then(() => { mirrorFailing = false; return true; })
-      .catch(e => { mirrorFailed(e); return false; });
+    const run = async () => {
+      if (!(token && Date.now() < tokenExp)) return false;
+      if (!auth || !auth.currentUser) return false;
+      const wait = 1100 - (Date.now() - lastMirrorAt);
+      if (lastMirrorAt && wait > 0) await new Promise(r => setTimeout(r, wait));
+      let shared;
+      try {
+        const { books, ...rest } = sourceDoc || cleanDoc();
+        shared = { ...rest, version: version != null ? version : (baseVersion || 0),
+          updatedAt: SV(), owner: auth.currentUser.uid, expiresAt: tokenExp };
+        if (docTooBig(shared)) { mirrorFailed(new Error('books too large for live QR view')); return false; }
+      } catch (e) { mirrorFailed(e); return false; }
+      lastMirrorAt = Date.now();
+      return db.ref('shared/' + token).set(shared)
+        .then(() => { mirrorFailing = false; return true; })
+        .catch(e => { mirrorFailed(e); return false; });
+    };
+    const p = mirrorChain.then(run, run);
+    mirrorChain = p.catch(() => false);
+    return p;
   };
   function mirrorFailed(e) {
     console.error('Money Mind QR mirror failed', e);
-    if (mirrorFailing) return; // warn once per failure streak, not on every keystroke
+    if (mirrorFailing) return;
     mirrorFailing = true;
     const code = e && e.code ? '[' + e.code + '] ' : '';
     toast('QR live view could not update ' + code + ((e && e.message) || e) +
       ' Visitors may see older numbers; your books still save normally.', 'error');
   }
-  // app.js calls this directly on a company-type switch so active
-  // QR visitors follow to the new type without a fresh QR.
   window.mmMirrorShared = mirror;
-  if (typeof encodeQrSnapshot === 'function') window.encodeQrSnapshot = async () => {
-    // Rotate the token on EVERY new QR generation and delete the old shared
-    // node, so a photo of an old QR dies instead of reviving on renewal.
-    const old = token;
-    token = Array.from(crypto.getRandomValues(new Uint8Array(24)), b => (b % 36).toString(36)).join('');
-    tokenExp = (typeof qrExpiresAt !== 'undefined' && qrExpiresAt > Date.now()) ? qrExpiresAt : Date.now() + 30 * 60 * 1000;
-    const t = token;
-    clearTimeout(tokenTimer);
-    tokenTimer = setTimeout(() => db.ref('shared/' + t).remove().catch(() => {}), Math.max(0, tokenExp - Date.now()) + 1000);
-    const ok = await mirror();
-    if (!ok) { // never hand out a QR whose live node was not written
-      token = ''; tokenExp = 0; clearTimeout(tokenTimer);
-      toast('QR could not be created because the live view failed to save. Check your connection and try again.', 'error');
-      return '';
-    }
-    if (old && old !== t) db.ref('shared/' + old).remove().catch(() => {}); // best-effort, only once the new QR works
-    return t;
+  // Tombstone first, then delete: rules refuse recreating a tombstoned
+  // token for anyone (incl. the owner), so an old QR photo can never
+  // revive with spoofed or extended numbers.
+  async function revokeToken(t) {
+    if (!t || !auth || !auth.currentUser) return;
+    try {
+      await db.ref('sharedTombstones/' + t).set({ owner: auth.currentUser.uid, at: SV(), expiresAt: tokenExp || Date.now() });
+    } catch (e) { /* already tombstoned / node gone: delete below still runs */ }
+    try { await db.ref('shared/' + t).remove(); } catch (e) {}
+  }
+  window.mmRevokeShared = async () => { const t = token; token = ''; tokenExp = 0; clearTimeout(tokenTimer); await revokeToken(t); };
+  let qrChain = Promise.resolve();
+  if (typeof encodeQrSnapshot === 'function') window.encodeQrSnapshot = () => {
+    const run = async () => {
+      // Reuse the live token: reopening the dialog / editing / typing in
+      // the URL field updates the SAME shared node, scanned phones stay.
+      if (token && Date.now() < tokenExp) {
+        const ok = await mirror();
+        if (ok) { window.mmSharedOwner = auth.currentUser.uid; return token; }
+        return ''; // mirror failed: do not hand out a stale QR, keep token for retry
+      }
+      const old = token;
+      // Rejection sampling: no modulo bias in the token.
+      const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
+      let t = '';
+      while (t.length < 24) {
+        crypto.getRandomValues(new Uint8Array(32)).forEach(b => { if (b < 252 && t.length < 24) t += chars[b % 36]; });
+      }
+      token = t;
+      tokenExp = (typeof qrExpiresAt !== 'undefined' && qrExpiresAt > Date.now()) ? qrExpiresAt : Date.now() + 30 * 60 * 1000;
+      clearTimeout(tokenTimer);
+      tokenTimer = setTimeout(() => { if (token === t) { token = ''; tokenExp = 0; } revokeToken(t); },
+        Math.max(0, tokenExp - Date.now()) + 1000);
+      const ok = await mirror();
+      if (!ok) {
+        token = ''; tokenExp = 0; clearTimeout(tokenTimer);
+        toast('QR could not be created because the live view failed to save. Check your connection and try again.', 'error');
+        return '';
+      }
+      if (old && old !== t) revokeToken(old);
+      window.mmSharedOwner = auth.currentUser.uid;
+      auditWrite('qr-create', baseVersion);
+      return t;
+    };
+    const p = qrChain.then(run, run); // serialize regeneration races
+    qrChain = p.catch(() => '');
+    return p;
   };
 
   const inp = 'mm-field';
@@ -258,6 +430,73 @@
     };
   }
 
+  /* ===== History snapshots + append-only audit (round-3) =====
+     Every committed save writes a full snapshot (history/<id>) + meta
+     (historyMeta/<id>) + an audit record (audit/<id>: who/when/action/
+     version) in one multi-path update. Rules: history/meta create-only
+     for members, delete admin/owner-only (prune to last 20); audit
+     create-only own-uid, NO update/delete for anyone, admin/owner read.
+     A destructive member write is therefore always recoverable by the
+     admin restoring the previous snapshot as a new version. */
+  const histBase = () => ED === 'company' ? 'company' : 'users/' + enteredUid;
+  const canRestore = () => ED !== 'company' || myRole === 'admin';
+  function auditWrite(action, version, detail) {
+    if (isDash || !enteredUid || !auth || !auth.currentUser) return Promise.resolve(false);
+    const id = db.ref(histBase() + '/audit').push().key;
+    const rec = { action, by: auth.currentUser.uid, at: SV(), version: version || 0 };
+    if (detail) rec.detail = String(detail).slice(0, 200);
+    return db.ref(histBase() + '/audit/' + id).set(rec).then(() => true).catch(() => false);
+  }
+  async function writeHistoryAudit(committed, action) {
+    if (isDash || !enteredUid || !auth || !auth.currentUser) return;
+    try {
+      const base = histBase();
+      const hid = db.ref(base + '/history').push().key;
+      const aid = db.ref(base + '/audit').push().key;
+      const updates = {};
+      updates[base + '/history/' + hid] = { ...committed, savedAt: SV() };
+      updates[base + '/historyMeta/' + hid] = {
+        version: committed.version, by: auth.currentUser.uid, at: SV(), action,
+        accounts: arr(committed.accounts).length,
+        entries: committed.entriesEmpty ? 0 : arr(committed.entries).length };
+      updates[base + '/audit/' + aid] = { action, by: auth.currentUser.uid, at: SV(), version: committed.version };
+      await db.ref().update(updates);
+      if (canRestore()) pruneHistory(committed.version);
+    } catch (e) {
+      console.error('Money Mind history/audit write failed', e);
+      toast('Your books saved, but the backup snapshot/audit record failed to write. Tell the admin before making destructive changes.', 'error');
+    }
+  }
+  async function pruneHistory(currentVersion) {
+    try {
+      const base = histBase();
+      const meta = (await db.ref(base + '/historyMeta').once('value')).val() || {};
+      const rows = Object.entries(meta).sort((a, b) => (b[1].version || 0) - (a[1].version || 0));
+      const updates = {};
+      rows.slice(20).forEach(([id]) => { updates[base + '/history/' + id] = null; updates[base + '/historyMeta/' + id] = null; });
+      if (Object.keys(updates).length) await db.ref().update(updates);
+    } catch (e) { /* prune is best-effort; snapshots remain */ }
+  }
+  async function restoreSnapshot(id, version) {
+    if (!canRestore()) { toast('Only the admin can restore a backup snapshot.', 'error'); return; }
+    if (!confirm('Restore the backup snapshot of version ' + version + '?\n\nIt becomes the current books and saves as a NEW version (the current books stay in history, so this is reversible).')) return;
+    try {
+      const snap = (await db.ref(histBase() + '/history/' + id).once('value')).val();
+      if (!snap) { toast('That snapshot no longer exists.', 'error'); return; }
+      if (!adopt(snap)) { toast('That snapshot was empty or invalid and was NOT restored.', 'error'); return; }
+      persistLocalCache();
+      if (typeof applyCompanyInfoToUI === 'function') applyCompanyInfoToUI();
+      if (typeof updateBusinessTemplateButtons === 'function') updateBusinessTemplateButtons();
+      if (typeof refreshAllViews === 'function') refreshAllViews();
+      if (typeof window.mmRebuildJournal === 'function') window.mmRebuildJournal();
+      window.mmDirty = true;
+      auditAction = 'restore';
+      persistDirty();
+      toast('Snapshot v' + version + ' restored locally — saving it as a new version…', 'info');
+      flushPush();
+    } catch (e) { toast('Restore failed: ' + ((e && e.message) || e), 'error'); }
+  }
+
   // Logout wipe: BOTH editions' scoped keys for this uid, plus every legacy
   // form ('<base>@uid', 'mm_*@uid', global stamp) — on a shared computer
   // neither edition's books may survive logout. Unsuffixed pre-login keys
@@ -276,34 +515,123 @@
     ['multi', 'company'].forEach(ed => {
       localStorage.removeItem('mm_last_save@' + ed + '@' + uid);
       localStorage.removeItem('mm_base_version@' + ed + '@' + uid);
-      localStorage.removeItem('mm_dirty@' + ed + '@' + uid);
+      localStorage.removeItem('mm_quarantine@' + ed + '@' + uid);
+      localStorage.removeItem('mm_role@' + ed + '@' + uid);
+    });
+    // Per-tab dirty/backup/presence keys (any tab, both editions).
+    Object.keys(localStorage).forEach(k => {
+      if (k.includes('@' + uid) && (k.startsWith('mm_dirty') || k.startsWith('mm_tab@'))) localStorage.removeItem(k);
     });
     localStorage.removeItem('mm_last_save@' + uid);
     localStorage.removeItem('mm_base_version@' + uid);
     localStorage.removeItem('mm_dirty@' + uid);
   } catch (e) {} };
 
+  // History panel (admin in company, owner in multi): snapshot list with
+  // restore + recent audit records. All text via textContent.
+  let historyOpen = false;
+  async function toggleHistoryPanel() {
+    let panel = $('mm-history');
+    if (!panel) {
+      panel = document.createElement('div');
+      panel.id = 'mm-history'; panel.className = 'no-print';
+      panel.style.cssText = 'position:fixed;right:18px;bottom:76px;z-index:57;display:none;width:min(92vw,420px);max-height:70vh;overflow:auto;background:rgba(6,35,27,.97);color:#EDE7D8;border-radius:14px;padding:14px 16px;font-size:13px;line-height:1.5;box-shadow:0 12px 32px rgba(0,0,0,.35)';
+      document.body.appendChild(panel);
+    }
+    historyOpen = !historyOpen;
+    panel.style.display = historyOpen ? 'block' : 'none';
+    if (!historyOpen) return;
+    panel.textContent = 'Loading history…';
+    try {
+      const base = histBase();
+      const [metaSnap, auditSnap] = await Promise.all([
+        db.ref(base + '/historyMeta').once('value'),
+        db.ref(base + '/audit').orderByChild('at').limitToLast(20).once('value').catch(() => null)
+      ]);
+      const meta = metaSnap.val() || {};
+      const rows = Object.entries(meta).sort((a, b) => (b[1].version || 0) - (a[1].version || 0));
+      panel.textContent = '';
+      const title = document.createElement('strong');
+      title.textContent = 'Backup snapshots (last ' + rows.length + ')';
+      panel.appendChild(title);
+      if (!rows.length) {
+        const d = document.createElement('div');
+        d.textContent = 'No snapshots yet — one is written on every cloud save from now on.';
+        panel.appendChild(d);
+      }
+      rows.forEach(([id, m]) => {
+        const row = document.createElement('div');
+        row.style.cssText = 'display:flex;align-items:center;gap:8px;margin-top:8px';
+        const who = document.createElement('span');
+        who.style.cssText = 'flex:1;word-break:break-all';
+        who.textContent = 'v' + m.version + ' · ' + (m.action || 'save') + ' · ' +
+          (m.entries || 0) + ' entries' + (m.at ? ' · ' + new Date(m.at).toLocaleString() : '');
+        row.appendChild(who);
+        const rb = document.createElement('button');
+        rb.textContent = 'Restore';
+        rb.style.cssText = 'background:#fff;color:#064e3b;border:0;border-radius:999px;padding:4px 12px;font-weight:700;cursor:pointer';
+        rb.onclick = () => restoreSnapshot(id, m.version);
+        row.appendChild(rb);
+        panel.appendChild(row);
+      });
+      const audit = auditSnap ? (auditSnap.val() || {}) : {};
+      const arows = Object.values(audit).sort((a, b) => (b.at || 0) - (a.at || 0));
+      const at = document.createElement('strong');
+      at.style.cssText = 'display:block;margin-top:14px';
+      at.textContent = 'Audit log (recent)';
+      panel.appendChild(at);
+      if (!arows.length) {
+        const d = document.createElement('div');
+        d.textContent = 'No audit records yet.';
+        panel.appendChild(d);
+      }
+      arows.forEach(r => {
+        const d = document.createElement('div');
+        d.style.cssText = 'margin-top:4px;word-break:break-all';
+        d.textContent = (r.action || '?') + ' · v' + (r.version || 0) + ' · ' + (r.by || '') +
+          (r.at ? ' · ' + new Date(r.at).toLocaleString() : '');
+        panel.appendChild(d);
+      });
+    } catch (e) {
+      panel.textContent = 'Could not load history: ' + ((e && e.message) || e);
+    }
+  }
+
   function bar(u, role) {
     const old = $('mm-userbar'); if (old) old.remove(); // retry after failed enter must not stack bars
     const oldPanel = $('mm-members'); if (oldPanel) oldPanel.remove();
+    const oldHist = $('mm-history'); if (oldHist) oldHist.remove();
+    myRole = role || ''; window.mmRole = myRole;
     const b = document.createElement('div');
     b.id = 'mm-userbar'; b.className = 'no-print';
-    b.innerHTML = '<span></span><button id="mm-code" class="hidden" title="Click to copy the invite code"></button><button id="mm-copy" class="hidden" title="Copy invite code">Copy</button><button id="mm-new" class="hidden" title="Generate a new invite code" aria-label="Generate a new invite code">&#8635;</button><button id="mm-members-btn" class="hidden" title="View and remove company members">Members</button><button id="mm-out">Log out</button>';
+    b.innerHTML = '<span></span><button id="mm-code" class="hidden" title="Click to copy the invite code"></button><button id="mm-copy" class="hidden" title="Copy invite code">Copy</button><button id="mm-new" class="hidden" title="Generate a new invite code" aria-label="Generate a new invite code">&#8635;</button><button id="mm-members-btn" class="hidden" title="View and remove company members">Members</button><button id="mm-history-btn" class="hidden" title="Backup snapshots, restore and audit log">History</button><button id="mm-quar" class="hidden" title="Review quarantined records">Quarantine</button><button id="mm-out">Log out</button>';
     b.firstChild.textContent = u.email + (role ? ' \u00b7 ' + role : '');
     document.body.appendChild(b);
+    $('mm-quar').onclick = () => window.mmReviewQuarantine();
+    updateQuarantineBtn();
+    if (canRestore()) $('mm-history-btn').classList.remove('hidden');
+    $('mm-history-btn').onclick = () => toggleHistoryPanel();
     $('mm-out').onclick = async () => {
       const outBtn = $('mm-out'); outBtn.disabled = true;
       try {
-        if (isDirty() || pendingRemote || snoozedVersion !== null) {
-          await flushPush(); // save first; a conflict dialog may appear here
+        if (otherLiveDirty(u.uid).length &&
+            !confirm('Another tab of Money Mind is open with unsaved changes. Logging out here wipes the shared browser cache for both tabs.\n\nOK = Log out anyway.\nCancel = Stay logged in.')) {
+          outBtn.disabled = false; return;
         }
-        if (window.mmDirty || pendingRemote || snoozedVersion !== null) {
-          if (!confirm('You have changes that are NOT saved to the cloud yet (save failed or a conflict is unresolved).\n\nOK = Log out anyway and DISCARD those unsaved changes.\nCancel = Stay logged in and resolve the save first.')) {
+        if (isDirty() || pendingRemote || snoozedVersion !== null) {
+          // Flush with a timeout escape: an offline transaction must
+          // never hang logout forever with no way out.
+          await Promise.race([flushPush(), new Promise(r => setTimeout(r, 5000))]);
+        }
+        if (window.mmDirty || pendingRemote || snoozedVersion !== null || window.mmQuarantineHold) {
+          if (!confirm('You have changes that are NOT saved to the cloud yet (save failed, offline, conflict unresolved, or quarantine paused saving).\n\nOK = Log out anyway and DISCARD those unsaved changes.\nCancel = Stay logged in and resolve the save first.')) {
             outBtn.disabled = false; return;
           }
         }
       } catch (e) { outBtn.disabled = false; return; }
-      wipe(); await auth.signOut(); location.reload();
+      wipe();
+      await Promise.race([auth.signOut(), new Promise(r => setTimeout(r, 3000))]).catch(() => {});
+      location.reload();
     };
     if (role === 'admin') {
       const c = $('mm-code'), cp = $('mm-copy'), nw = $('mm-new'), mb = $('mm-members-btn');
@@ -346,6 +674,7 @@
       nw.onclick = () => {
         if (confirm('Generate a new invite code? The old one stops working immediately. The new code expires in 7 days.'))
           db.ref('company/inviteCode').set({ code: newCode(), createdAt: SV() })
+            .then(() => auditWrite('invite-rotate', baseVersion))
             .catch(e => toast('Could not rotate invite code: ' + ((e && e.message) || e), 'error'));
       };
       // Member list + removal (admin only; rules allow admin to delete
@@ -382,6 +711,7 @@
               if (!confirm('Remove ' + (m.email || uid) + ' from the company workspace? They lose access to the shared books immediately, and the invite code will be rotated so they cannot rejoin with the old code.')) return;
               db.ref('company/members/' + uid).remove()
                 .then(() => db.ref('company/inviteCode').set({ code: newCode(), createdAt: SV() }))
+                .then(() => auditWrite('member-remove', baseVersion, uid))
                 .then(() => toast('Member removed and invite code rotated. Share the new code (bottom-right) with staff who still need to join.', 'info'))
                 .catch(e => toast('Member removal/invite rotation failed: ' + ((e && e.message) || e) + ' Check the member list and rotate the invite code manually.', 'error'));
             };
@@ -628,7 +958,10 @@
     accounts = current.book.accounts;
     entries = current.book.entries;
     if (newBooks) booksByType = newBooks;
-    if (dropped) toast(dropped + ' invalid record(s) from the cloud were quarantined and not loaded.', 'error');
+    if (dropped) {
+      toast(dropped + ' invalid record(s) from the cloud were quarantined and not loaded.', 'error');
+      holdQuarantine(d, dropped, 'cloud books'); // preserve raw + pause saving
+    }
     return true;
   }
 
@@ -670,7 +1003,15 @@
       localStorage.setItem('mm_last_save' + suf, String(baseUpdatedAt || Date.now()));
     } catch (e) {}
   }
-  function adoptRemote(d) {
+  function adoptRemote(d, force) {
+    // Cross-tab: a live other tab with unsaved work owns the shared
+    // cache. Adopting here would overwrite its cache (its per-tab
+    // backup survives, but do not create the conflict needlessly).
+    if (!force && otherLiveDirty(enteredUid).some(r => r.fp !== fpHash(d))) {
+      pendingRemote = d;
+      toast('Another Money Mind tab has unsaved changes, so the newer cloud version was not loaded here yet. Save or close that tab first.', 'info');
+      return false;
+    }
     const ok = adopt(d);
     if (!ok) {
       // Refused adopt (empty/invalid remote): NEVER advance/persist base,
@@ -744,7 +1085,7 @@
       'OK = Reload the latest saved version and DISCARD your unsaved local changes.\n' +
       'Cancel = Keep your local changes and choose whether to force-overwrite.');
     if (reload) {
-      if (adoptRemote(remote)) { // clean adopt clears dirty + persisted flag
+      if (adoptRemote(remote, true)) { // explicit user choice; other tab keeps its per-tab backup
         snoozedVersion = null;
         consumedGen = requestGen;
         toast('Reloaded the latest saved version.', 'info');
@@ -765,6 +1106,7 @@
       'OK = Overwrite the newer saved version with your local books. Their changes will be lost.\n' +
       'Cancel = Keep both for now: your changes stay on this device, unsaved, until you resolve this.');
     if (force) {
+      auditAction = 'force-overwrite';
       snoozedVersion = null;
       setBase(verOf(remote), remote.updatedAt || 0, remote.by || '');
       if (depth >= 3) { toast('Repeated conflicts — please reload the page and try again.', 'error'); return 'kept'; }
@@ -785,6 +1127,10 @@
     let snapshot;
     try { snapshot = cleanDoc(); }
     catch (e) { saveFailed(e); return 'failed'; }
+    if (docTooBig(snapshot)) {
+      toast('Books are too large to save to the cloud safely (over 4.5 MB). Export/archive old entries; your changes are kept on this device, unsaved.', 'error');
+      return 'failed';
+    }
     const snapPrint = fpHash(snapshot);
     const base = baseVersion || 0;
     let result;
@@ -813,7 +1159,10 @@
       const rv = result.snapshot && result.snapshot.val();
       // Our own already-committed doc (e.g. a retry after the first attempt
       // actually landed): that is a save, not a conflict.
-      if (!(rv && rv.device === me && verOf(rv) === base + 1)) return handleConflict(rv, depth);
+      // Own-commit only if content matches exactly what we tried to
+      // write — a newer edit made during the ambiguous commit must not
+      // be cleared as if saved.
+      if (!(rv && rv.device === me && verOf(rv) === base + 1 && fpHash(rv) === snapPrint)) return handleConflict(rv, depth);
     }
     const saved = (result.snapshot && result.snapshot.val()) || {};
     setBase(base + 1, saved.updatedAt || Date.now(), saved.by || (cur && cur.uid) || '');
@@ -830,6 +1179,9 @@
       window.pushToCloud(); // edited while pushing: save the newer state too
     }
     mirror(snapshot, base + 1); // QR visitors follow the committed version
+    const act = window.mmAuditAction || auditAction;
+    window.mmAuditAction = null; auditAction = 'save';
+    writeHistoryAudit({ ...snapshot, version: base + 1, updatedAt: saved.updatedAt || Date.now() }, act);
     return 'saved';
   }
   function pushNow() {
@@ -856,6 +1208,11 @@
   window.pushToCloud = function () {
     if (!ref || isDash) return;
     persistDirty(); // every local save (saveSystemData -> here) records dirty+fingerprint first
+    if (window.mmQuarantineHold) {
+      toast('Cloud saving is paused by the quarantine hold. Review the quarantined records (Quarantine button, bottom-right) to resume.', 'error');
+      mirror();
+      return;
+    }
     requestGen++;
     pushPending = true;
     clearTimeout(pushTimer);
@@ -890,11 +1247,31 @@
     // strict rules deny everything. Force a fresh token so the database sees
     // the verified claim. Best-effort: pushToCloud also retries once on
     // PERMISSION_DENIED, so a failed refresh here must not block entry.
+    const withTimeout = (p, ms) => Promise.race([p,
+      new Promise((_, rej) => setTimeout(() => rej(new Error('offline-timeout')), ms))]);
     if (u.emailVerified && typeof u.getIdToken === 'function') {
-      try { await u.getIdToken(true); } catch (e) {}
+      try { await withTimeout(u.getIdToken(true), 4000); } catch (e) {}
     }
     if (ED !== 'company') sessionStorage.removeItem('mm_code'); // no invite code in multi; drop any leftover
-    const role = ED === 'company' ? await join(u) : '';
+    let role = '';
+    if (ED === 'company') {
+      try {
+        role = await withTimeout(join(u), 8000);
+        try { localStorage.setItem(roleKeyFor(u.uid), role); } catch (e) {}
+      } catch (e) {
+        // Offline enter: a previously verified role on this device lets
+        // the cached books open; rules still enforce everything server
+        // side when connectivity returns. No cached role = no entry.
+        const cachedRole = (() => { try { return localStorage.getItem(roleKeyFor(u.uid)); } catch (e2) { return null; } })();
+        const hasCache = localStorage.getItem(BASE_STORAGE_KEYS.ENTRIES + sufFor(u.uid)) !== null;
+        if (e && e.message === 'offline-timeout' && cachedRole && hasCache) role = cachedRole;
+        else throw e;
+      }
+    }
+    // Tab presence heartbeat (cross-tab dirty protection).
+    const beat = () => { try { localStorage.setItem(presenceKeyFor(u.uid, me), String(Date.now())); } catch (e) {} };
+    beat(); setInterval(beat, 2000);
+    window.addEventListener('beforeunload', () => { try { localStorage.removeItem(presenceKeyFor(u.uid, me)); } catch (e) {} });
     sessionStorage.removeItem('mm_code');
     ref = db.ref(ED === 'company' ? 'company/data' : 'users/' + u.uid + '/data');
     bar(u, role);
@@ -925,7 +1302,14 @@
        stamp is no longer read for arbitration at all. */
     const orig = { ...BASE_STORAGE_KEYS };
     Object.keys(STORAGE_KEYS).forEach(k => { STORAGE_KEYS[k] = BASE_STORAGE_KEYS[k] + sufFor(u.uid); });
-    const snap = (await ref.once('value')).val();
+    let snap = null, snapUnknown = false;
+    try { snap = (await withTimeout(ref.once('value'), 8000)).val(); }
+    catch (e) {
+      if (e && e.message === 'offline-timeout' &&
+          localStorage.getItem(STORAGE_KEYS.ENTRIES) !== null) {
+        snapUnknown = true; // offline: open from cache, arbitrate on reconnect
+      } else throw e;
+    }
     const hasEditionCache = localStorage.getItem(STORAGE_KEYS.ENTRIES) !== null;
     const legacyKey = k => orig[k] + '@' + u.uid;
     const hasLegacyCache = localStorage.getItem(legacyKey('ENTRIES')) !== null;
@@ -933,73 +1317,93 @@
       const v = localStorage.getItem(keyOf(k));
       if (v !== null) localStorage.setItem(STORAGE_KEYS[k], v);
     });
-    if (!hasEditionCache && !snap && hasLegacyCache) {
+    if (!hasEditionCache && !snap && !snapUnknown && hasLegacyCache) {
       const where = ED === 'company' ? 'company workspace' : 'private books';
       if (confirm('Import the books saved in this browser from before the update into your ' + where + '?\n\n' +
           'That older browser cache does not say which edition it came from, so only import it here if these are your ' +
           (ED === 'company' ? 'company' : 'private') + ' books. Cancel starts fresh in this edition and leaves the old cache untouched.')) {
         copyKeys(legacyKey);
       }
-    } else if (!hasEditionCache && !snap && ED === 'multi' && localStorage.getItem(orig.ENTRIES) &&
+    } else if (!hasEditionCache && !snap && !snapUnknown && ED === 'multi' && localStorage.getItem(orig.ENTRIES) &&
         confirm('Import the books already saved in this browser into your new account?')) {
       copyKeys(k => orig[k]);
     } else if (!hasEditionCache && snap && hasLegacyCache) {
       toast('An older browser cache from before the update was NOT imported here: it does not say which edition it belongs to, and the cloud books are the source of truth. It was left untouched.', 'info');
     }
     loadSystemData();
-    /* Reload arbitration by persisted dirty flag + fingerprint + version —
-       never by device clock (a slow/fast clock must not decide whose books
-       win). localDirty only when the persisted flag exists AND its
-       fingerprint matches the books just loaded from the edition cache AND
-       those books differ from the cloud doc. A flag whose fingerprint no
-       longer matches the cache is stale/tampered and is not trusted.
-       storedBase = cloud version this browser (this edition) last saw. */
-    const persistedDirty = readPersistedDirty(u.uid);
+    /* Reload arbitration (round-3): per-tab dirty flags + post-validation
+       fingerprint + dirty.base FIRST (never the shared base key alone —
+       another tab may have advanced it). A dirty flag whose fingerprint
+       matches neither the cache nor its per-tab backup is a CONFLICT,
+       never a clean adopt: the backup (if any) is restored, otherwise
+       local books stay visible and the user resolves explicitly. */
+    const dirtyList = readAllPersistedDirty(u.uid);
     let localFp = null;
     try { localFp = fpHash(cleanDoc()); } catch (e) {}
     const cloudFp = snap ? fpHash(snap) : null;
-    const localDirty = !!(persistedDirty && localFp && persistedDirty.fp === localFp &&
-      (!snap || localFp !== cloudFp));
+    let chosenDirty = dirtyList.find(r => r.fp === localFp) || null;
+    let mismatchDirty = null;
+    if (!chosenDirty && dirtyList.length) {
+      // Try each flag's per-tab backup: restore the first whose content
+      // matches its fingerprint (another tab overwrote the shared cache).
+      for (const r of dirtyList) {
+        try {
+          const backup = JSON.parse(localStorage.getItem('mm_dirty_doc' + sufFor(u.uid) + '@' + r.tab) || 'null');
+          if (backup && fpHash(backup) === r.fp && adopt(backup)) {
+            chosenDirty = r;
+            localFp = r.fp;
+            persistLocalCache();
+            toast('Recovered unsaved changes from another tab/session on this device.', 'info');
+            break;
+          }
+        } catch (e) {}
+      }
+      if (!chosenDirty) mismatchDirty = dirtyList[0];
+    }
+    const persistedDirty = chosenDirty || mismatchDirty;
+    const localDirty = !!((chosenDirty && (!snap || localFp !== cloudFp)) || mismatchDirty);
     const snapVer = verOf(snap);
     let storedBase = null;
-    try {
-      const sb = localStorage.getItem(baseKeyFor(u.uid));
-      if (sb !== null && sb !== '' && isFinite(Number(sb))) storedBase = Number(sb);
-    } catch (e) {}
-    if (storedBase === null && localDirty && typeof persistedDirty.base === 'number')
-      storedBase = persistedDirty.base; // base recorded with the dirty flag itself
+    // dirty.base wins over the shared base key, always.
+    if (persistedDirty && typeof persistedDirty.base === 'number') storedBase = persistedDirty.base;
+    if (storedBase === null) {
+      try {
+        const sb = localStorage.getItem(baseKeyFor(u.uid));
+        if (sb !== null && sb !== '' && isFinite(Number(sb))) storedBase = Number(sb);
+      } catch (e) {}
+    }
     let localNewer = false, bothChanged = false;
-    if (snap && localDirty && storedBase !== null && snapVer === storedBase) localNewer = true;
-    else if (snap && localDirty) bothChanged = true; // cloud moved (or base unknown): never blind-push
-    if (snap && !localDirty) {
+    if (snap && localDirty && !mismatchDirty && storedBase !== null && snapVer === storedBase) localNewer = true;
+    else if (snap && localDirty) bothChanged = true;
+    if (snapUnknown) {
+      // Offline enter from cache: base from dirty/shared, dirty preserved,
+      // live listener arbitrates when the cloud answers.
+      setBase(storedBase !== null ? storedBase : 0, 0, '', false);
+      window.mmDirty = localDirty;
+      toast('You appear to be offline — opened your books from this device. Changes save locally and sync when you reconnect.', 'info');
+    } else if (snap && !localDirty) {
       if (adopt(snap)) {
         setBase(snapVer, snap.updatedAt || 0, snap.by || '');
         window.mmDirty = false;
-        clearPersistedDirty(); // clean adopt
-        persistLocalCache();   // edition cache now mirrors the cloud doc
+        clearPersistedDirty(); // own tab only; other tabs keep their flags
+        persistLocalCache();
       } else {
-        // Refused adopt at enter (empty/invalid cloud): keep local books,
-        // do NOT advance/persist base, do NOT clear the persisted dirty
-        // flag. A later edit pushes against the stale base, aborts, and
-        // force-overwrite stays an explicit conflict choice.
         setBase(storedBase !== null ? storedBase : 0, snap.updatedAt || 0, snap.by || '', false);
         window.mmDirty = false;
         refusedMemo = { v: snapVer, updatedAt: snap.updatedAt || 0, by: snap.by || '' };
       }
     } else if (bothChanged) {
-      // Keep local visible, base deliberately stale (or -1 when unknown, so
-      // no version can match) — any push aborts into the conflict flow
-      // instead of overwriting the newer cloud doc. Not persisted.
       setBase(storedBase !== null ? storedBase : -1, snap.updatedAt || 0, snap.by || '', false);
       window.mmDirty = true;
       pendingRemote = snap;
+      if (mismatchDirty) toast('Unsaved changes on this device could not be matched to the cached books, so nothing was overwritten. Resolve the conflict to choose which version wins.', 'error');
     } else if (snap && localNewer) {
       setBase(snapVer, snap.updatedAt || 0, snap.by || '');
       window.mmDirty = true;
     } else if (!snap) {
       setBase(0, 0, '');
       window.mmDirty = localDirty;
-      if (!localStorage.getItem(STORAGE_KEYS.ENTRIES)) entries = []; // fresh account: standard chart of accounts, no demo entries
+      if (!localStorage.getItem(STORAGE_KEYS.ENTRIES)) entries = [];
     }
     applyCompanyInfoToUI();
     updateBusinessTemplateButtons();
@@ -1008,25 +1412,45 @@
     refreshAllViews();
     $('qr-url-input').value = getDefaultDashboardUrl();
     applyReadOnlyDashboardMode();
-    if (!snap || localNewer) saveSystemData(); // push local edits that never reached the cloud (refresh/airplane mid-save)
+    if ((!snap && !snapUnknown) || localNewer) saveSystemData(); // push local edits that never reached the cloud (refresh/airplane mid-save)
 
     // Live updates from the same account on another device, or colleagues.
     // processRemote compares version/updatedAt/by (incl. the first event)
     // and defers adoption while local edits are unsaved.
+    // Cross-tab sync: another tab saved/adopted -> if this tab is clean,
+    // reload the shared cache so both tabs show the same books; if this
+    // tab is dirty, warn and keep editing (version check arbitrates).
+    const onOtherTab = () => {
+      if (isDirty()) { toast('Another Money Mind tab changed the books. Your unsaved changes here are kept; saving will ask if there is a conflict.', 'info'); return; }
+      loadSystemData();
+      if (typeof applyCompanyInfoToUI === 'function') applyCompanyInfoToUI();
+      if (typeof refreshAllViews === 'function') refreshAllViews();
+    };
+    window.addEventListener('storage', e => {
+      if (!e.key || e.key.includes(me)) return;
+      if (Object.values(STORAGE_KEYS).includes(e.key) || e.key.startsWith(dirtyPrefixFor(u.uid))) onOtherTab();
+    });
+    if (bc) bc.onmessage = e => { if (e.data && e.data.tab !== me) onOtherTab(); };
     ref.on('value', s => processRemote(s.val()));
     if (bothChanged) setTimeout(() => { if (pendingRemote === snap) queueConflict(snap); }, 0);
     $('mm-auth').style.display = 'none';
   }
 
   function dash() { // public read-only view: only the link's token is needed, no login
-    const tok = (new URLSearchParams(location.hash.slice(1)).get('d') || '').replace(/[^a-z0-9]/g, '');
+    const params = new URLSearchParams(location.hash.slice(1));
+    const tok = (params.get('d') || '').replace(/[^a-z0-9]/g, '');
+    const expectOwner = (params.get('o') || '').replace(/[^A-Za-z0-9_-]/g, '');
     const r = db.ref('shared/' + tok);
     let timer = null;
     const lock = () => { r.off(); clearInterval(timer); lockDashboard(); };
     if (!tok) return lock();
+    // Tombstoned token = revoked/expired for good: lock even if a node
+    // somehow reappears under the same token.
+    db.ref('sharedTombstones/' + tok).on('value', s => { if (s.exists()) lock(); }, () => {});
     r.on('value', s => {
       const d = s.val();
       if (!d || Date.now() > d.expiresAt) return lock();
+      if (expectOwner && d.owner !== expectOwner) return lock(); // spoofed revival under another owner
       clearInterval(timer);
       timer = setInterval(() => { if (Date.now() > d.expiresAt) lock(); }, 1000);
       if (adopt(d)) setBase(verOf(d), d.updatedAt || 0, d.by || '');

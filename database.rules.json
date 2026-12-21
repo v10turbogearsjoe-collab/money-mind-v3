@@ -26,7 +26,7 @@
           "accounts": {
             ".validate": "newData.hasChildren()",
             "$i": {
-              ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement'])",
+              ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement']) && ((newData.child('category').val() === 'Assets' && (newData.child('subCategory').val() === 'Current Assets' || newData.child('subCategory').val() === 'Fixed Assets')) || (newData.child('category').val() === 'Liabilities' && (newData.child('subCategory').val() === 'Current Liabilities' || newData.child('subCategory').val() === 'Long-Term Liabilities')) || (newData.child('category').val() === 'Equity' && newData.child('subCategory').val() === 'Shareholders Equity') || (newData.child('category').val() === 'Revenue' && newData.child('subCategory').val() === 'Operating Revenue') || (newData.child('category').val() === 'Expenses' && (newData.child('subCategory').val() === 'Cost of Goods Sold' || newData.child('subCategory').val() === 'Operating Expenses'))) && (((newData.child('category').val() === 'Revenue' || newData.child('category').val() === 'Expenses') && newData.child('statement').val() === 'Income Statement') || ((newData.child('category').val() === 'Assets' || newData.child('category').val() === 'Liabilities' || newData.child('category').val() === 'Equity') && newData.child('statement').val() === 'Balance Sheet'))",
               "code": {
                 ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,20}$/)"
               },
@@ -111,7 +111,7 @@
               "accounts": {
                 ".validate": "newData.hasChildren()",
                 "$i": {
-                  ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement'])",
+                  ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement']) && ((newData.child('category').val() === 'Assets' && (newData.child('subCategory').val() === 'Current Assets' || newData.child('subCategory').val() === 'Fixed Assets')) || (newData.child('category').val() === 'Liabilities' && (newData.child('subCategory').val() === 'Current Liabilities' || newData.child('subCategory').val() === 'Long-Term Liabilities')) || (newData.child('category').val() === 'Equity' && newData.child('subCategory').val() === 'Shareholders Equity') || (newData.child('category').val() === 'Revenue' && newData.child('subCategory').val() === 'Operating Revenue') || (newData.child('category').val() === 'Expenses' && (newData.child('subCategory').val() === 'Cost of Goods Sold' || newData.child('subCategory').val() === 'Operating Expenses'))) && (((newData.child('category').val() === 'Revenue' || newData.child('category').val() === 'Expenses') && newData.child('statement').val() === 'Income Statement') || ((newData.child('category').val() === 'Assets' || newData.child('category').val() === 'Liabilities' || newData.child('category').val() === 'Equity') && newData.child('statement').val() === 'Balance Sheet'))",
                   "code": {
                     ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,20}$/)"
                   },
@@ -201,7 +201,7 @@
               "accounts": {
                 ".validate": "newData.hasChildren()",
                 "$i": {
-                  ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement'])",
+                  ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement']) && ((newData.child('category').val() === 'Assets' && (newData.child('subCategory').val() === 'Current Assets' || newData.child('subCategory').val() === 'Fixed Assets')) || (newData.child('category').val() === 'Liabilities' && (newData.child('subCategory').val() === 'Current Liabilities' || newData.child('subCategory').val() === 'Long-Term Liabilities')) || (newData.child('category').val() === 'Equity' && newData.child('subCategory').val() === 'Shareholders Equity') || (newData.child('category').val() === 'Revenue' && newData.child('subCategory').val() === 'Operating Revenue') || (newData.child('category').val() === 'Expenses' && (newData.child('subCategory').val() === 'Cost of Goods Sold' || newData.child('subCategory').val() === 'Operating Expenses'))) && (((newData.child('category').val() === 'Revenue' || newData.child('category').val() === 'Expenses') && newData.child('statement').val() === 'Income Statement') || ((newData.child('category').val() === 'Assets' || newData.child('category').val() === 'Liabilities' || newData.child('category').val() === 'Equity') && newData.child('statement').val() === 'Balance Sheet'))",
                   "code": {
                     ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,20}$/)"
                   },
@@ -291,7 +291,7 @@
               "accounts": {
                 ".validate": "newData.hasChildren()",
                 "$i": {
-                  ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement'])",
+                  ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement']) && ((newData.child('category').val() === 'Assets' && (newData.child('subCategory').val() === 'Current Assets' || newData.child('subCategory').val() === 'Fixed Assets')) || (newData.child('category').val() === 'Liabilities' && (newData.child('subCategory').val() === 'Current Liabilities' || newData.child('subCategory').val() === 'Long-Term Liabilities')) || (newData.child('category').val() === 'Equity' && newData.child('subCategory').val() === 'Shareholders Equity') || (newData.child('category').val() === 'Revenue' && newData.child('subCategory').val() === 'Operating Revenue') || (newData.child('category').val() === 'Expenses' && (newData.child('subCategory').val() === 'Cost of Goods Sold' || newData.child('subCategory').val() === 'Operating Expenses'))) && (((newData.child('category').val() === 'Revenue' || newData.child('category').val() === 'Expenses') && newData.child('statement').val() === 'Income Statement') || ((newData.child('category').val() === 'Assets' || newData.child('category').val() === 'Liabilities' || newData.child('category').val() === 'Equity') && newData.child('statement').val() === 'Balance Sheet'))",
                   "code": {
                     ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,20}$/)"
                   },
@@ -386,6 +386,450 @@
           "$other": {
             ".validate": false
           }
+        },
+        "history": {
+          "$id": {
+            "businessType": {
+              ".validate": "newData.isString() && (newData.val() === 'trading' || newData.val() === 'service' || newData.val() === 'manufacturing')"
+            },
+            "companyInfo": {
+              ".validate": "newData.hasChildren(['name'])",
+              "name": {
+                ".validate": "newData.isString() && newData.val().length <= 80"
+              },
+              "tagline": {
+                ".validate": "newData.isString() && newData.val().length <= 160"
+              },
+              "$other": {
+                ".validate": false
+              }
+            },
+            "accounts": {
+              ".validate": "newData.hasChildren()",
+              "$i": {
+                ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement']) && ((newData.child('category').val() === 'Assets' && (newData.child('subCategory').val() === 'Current Assets' || newData.child('subCategory').val() === 'Fixed Assets')) || (newData.child('category').val() === 'Liabilities' && (newData.child('subCategory').val() === 'Current Liabilities' || newData.child('subCategory').val() === 'Long-Term Liabilities')) || (newData.child('category').val() === 'Equity' && newData.child('subCategory').val() === 'Shareholders Equity') || (newData.child('category').val() === 'Revenue' && newData.child('subCategory').val() === 'Operating Revenue') || (newData.child('category').val() === 'Expenses' && (newData.child('subCategory').val() === 'Cost of Goods Sold' || newData.child('subCategory').val() === 'Operating Expenses'))) && (((newData.child('category').val() === 'Revenue' || newData.child('category').val() === 'Expenses') && newData.child('statement').val() === 'Income Statement') || ((newData.child('category').val() === 'Assets' || newData.child('category').val() === 'Liabilities' || newData.child('category').val() === 'Equity') && newData.child('statement').val() === 'Balance Sheet'))",
+                "code": {
+                  ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,20}$/)"
+                },
+                "name": {
+                  ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+                },
+                "category": {
+                  ".validate": "newData.isString() && (newData.val() === 'Assets' || newData.val() === 'Liabilities' || newData.val() === 'Equity' || newData.val() === 'Revenue' || newData.val() === 'Expenses')"
+                },
+                "subCategory": {
+                  ".validate": "newData.isString() && (newData.val() === 'Current Assets' || newData.val() === 'Fixed Assets' || newData.val() === 'Current Liabilities' || newData.val() === 'Long-Term Liabilities' || newData.val() === 'Shareholders Equity' || newData.val() === 'Operating Revenue' || newData.val() === 'Cost of Goods Sold' || newData.val() === 'Operating Expenses')"
+                },
+                "normalBalance": {
+                  ".validate": "newData.isString() && (newData.val() === 'Debit' || newData.val() === 'Credit')"
+                },
+                "statement": {
+                  ".validate": "newData.isString() && (newData.val() === 'Balance Sheet' || newData.val() === 'Income Statement')"
+                },
+                "openingBalance": {
+                  ".validate": "newData.isNumber() && newData.val() >= -1000000000000 && newData.val() <= 1000000000000"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              }
+            },
+            "entries": {
+              ".validate": "newData.hasChildren()",
+              "$i": {
+                ".validate": "newData.hasChildren(['id', 'date', 'description', 'lines'])",
+                "id": {
+                  ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,64}$/)"
+                },
+                "date": {
+                  ".validate": "newData.isString() && newData.val().matches(/^(19[0-9][0-9]|2[0-9][0-9][0-9])-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-9]))$/)"
+                },
+                "description": {
+                  ".validate": "newData.isString() && newData.val().length <= 200"
+                },
+                "lines": {
+                  ".validate": "newData.hasChildren()",
+                  "$j": {
+                    ".validate": "newData.hasChildren(['accountCode', 'debit', 'credit'])",
+                    "accountCode": {
+                      ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,20}$/)"
+                    },
+                    "debit": {
+                      ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000"
+                    },
+                    "credit": {
+                      ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000"
+                    },
+                    "note": {
+                      ".validate": "newData.isString() && newData.val().length <= 120"
+                    },
+                    "$other": {
+                      ".validate": false
+                    }
+                  }
+                },
+                "$other": {
+                  ".validate": false
+                }
+              }
+            },
+            "books": {
+              ".validate": "newData.hasChildren()",
+              "trading": {
+                ".validate": "newData.hasChildren(['companyInfo', 'accounts']) && (newData.hasChild('entries') || newData.child('entriesEmpty').val() === true)",
+                "companyInfo": {
+                  ".validate": "newData.hasChildren(['name'])",
+                  "name": {
+                    ".validate": "newData.isString() && newData.val().length <= 80"
+                  },
+                  "tagline": {
+                    ".validate": "newData.isString() && newData.val().length <= 160"
+                  },
+                  "$other": {
+                    ".validate": false
+                  }
+                },
+                "accounts": {
+                  ".validate": "newData.hasChildren()",
+                  "$i": {
+                    ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement']) && ((newData.child('category').val() === 'Assets' && (newData.child('subCategory').val() === 'Current Assets' || newData.child('subCategory').val() === 'Fixed Assets')) || (newData.child('category').val() === 'Liabilities' && (newData.child('subCategory').val() === 'Current Liabilities' || newData.child('subCategory').val() === 'Long-Term Liabilities')) || (newData.child('category').val() === 'Equity' && newData.child('subCategory').val() === 'Shareholders Equity') || (newData.child('category').val() === 'Revenue' && newData.child('subCategory').val() === 'Operating Revenue') || (newData.child('category').val() === 'Expenses' && (newData.child('subCategory').val() === 'Cost of Goods Sold' || newData.child('subCategory').val() === 'Operating Expenses'))) && (((newData.child('category').val() === 'Revenue' || newData.child('category').val() === 'Expenses') && newData.child('statement').val() === 'Income Statement') || ((newData.child('category').val() === 'Assets' || newData.child('category').val() === 'Liabilities' || newData.child('category').val() === 'Equity') && newData.child('statement').val() === 'Balance Sheet'))",
+                    "code": {
+                      ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,20}$/)"
+                    },
+                    "name": {
+                      ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+                    },
+                    "category": {
+                      ".validate": "newData.isString() && (newData.val() === 'Assets' || newData.val() === 'Liabilities' || newData.val() === 'Equity' || newData.val() === 'Revenue' || newData.val() === 'Expenses')"
+                    },
+                    "subCategory": {
+                      ".validate": "newData.isString() && (newData.val() === 'Current Assets' || newData.val() === 'Fixed Assets' || newData.val() === 'Current Liabilities' || newData.val() === 'Long-Term Liabilities' || newData.val() === 'Shareholders Equity' || newData.val() === 'Operating Revenue' || newData.val() === 'Cost of Goods Sold' || newData.val() === 'Operating Expenses')"
+                    },
+                    "normalBalance": {
+                      ".validate": "newData.isString() && (newData.val() === 'Debit' || newData.val() === 'Credit')"
+                    },
+                    "statement": {
+                      ".validate": "newData.isString() && (newData.val() === 'Balance Sheet' || newData.val() === 'Income Statement')"
+                    },
+                    "openingBalance": {
+                      ".validate": "newData.isNumber() && newData.val() >= -1000000000000 && newData.val() <= 1000000000000"
+                    },
+                    "$other": {
+                      ".validate": false
+                    }
+                  }
+                },
+                "entries": {
+                  ".validate": "newData.hasChildren()",
+                  "$i": {
+                    ".validate": "newData.hasChildren(['id', 'date', 'description', 'lines'])",
+                    "id": {
+                      ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,64}$/)"
+                    },
+                    "date": {
+                      ".validate": "newData.isString() && newData.val().matches(/^(19[0-9][0-9]|2[0-9][0-9][0-9])-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-9]))$/)"
+                    },
+                    "description": {
+                      ".validate": "newData.isString() && newData.val().length <= 200"
+                    },
+                    "lines": {
+                      ".validate": "newData.hasChildren()",
+                      "$j": {
+                        ".validate": "newData.hasChildren(['accountCode', 'debit', 'credit'])",
+                        "accountCode": {
+                          ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,20}$/)"
+                        },
+                        "debit": {
+                          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000"
+                        },
+                        "credit": {
+                          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000"
+                        },
+                        "note": {
+                          ".validate": "newData.isString() && newData.val().length <= 120"
+                        },
+                        "$other": {
+                          ".validate": false
+                        }
+                      }
+                    },
+                    "$other": {
+                      ".validate": false
+                    }
+                  }
+                },
+                "entriesEmpty": {
+                  ".validate": "newData.isBoolean() && newData.val() === true"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              },
+              "service": {
+                ".validate": "newData.hasChildren(['companyInfo', 'accounts']) && (newData.hasChild('entries') || newData.child('entriesEmpty').val() === true)",
+                "companyInfo": {
+                  ".validate": "newData.hasChildren(['name'])",
+                  "name": {
+                    ".validate": "newData.isString() && newData.val().length <= 80"
+                  },
+                  "tagline": {
+                    ".validate": "newData.isString() && newData.val().length <= 160"
+                  },
+                  "$other": {
+                    ".validate": false
+                  }
+                },
+                "accounts": {
+                  ".validate": "newData.hasChildren()",
+                  "$i": {
+                    ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement']) && ((newData.child('category').val() === 'Assets' && (newData.child('subCategory').val() === 'Current Assets' || newData.child('subCategory').val() === 'Fixed Assets')) || (newData.child('category').val() === 'Liabilities' && (newData.child('subCategory').val() === 'Current Liabilities' || newData.child('subCategory').val() === 'Long-Term Liabilities')) || (newData.child('category').val() === 'Equity' && newData.child('subCategory').val() === 'Shareholders Equity') || (newData.child('category').val() === 'Revenue' && newData.child('subCategory').val() === 'Operating Revenue') || (newData.child('category').val() === 'Expenses' && (newData.child('subCategory').val() === 'Cost of Goods Sold' || newData.child('subCategory').val() === 'Operating Expenses'))) && (((newData.child('category').val() === 'Revenue' || newData.child('category').val() === 'Expenses') && newData.child('statement').val() === 'Income Statement') || ((newData.child('category').val() === 'Assets' || newData.child('category').val() === 'Liabilities' || newData.child('category').val() === 'Equity') && newData.child('statement').val() === 'Balance Sheet'))",
+                    "code": {
+                      ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,20}$/)"
+                    },
+                    "name": {
+                      ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+                    },
+                    "category": {
+                      ".validate": "newData.isString() && (newData.val() === 'Assets' || newData.val() === 'Liabilities' || newData.val() === 'Equity' || newData.val() === 'Revenue' || newData.val() === 'Expenses')"
+                    },
+                    "subCategory": {
+                      ".validate": "newData.isString() && (newData.val() === 'Current Assets' || newData.val() === 'Fixed Assets' || newData.val() === 'Current Liabilities' || newData.val() === 'Long-Term Liabilities' || newData.val() === 'Shareholders Equity' || newData.val() === 'Operating Revenue' || newData.val() === 'Cost of Goods Sold' || newData.val() === 'Operating Expenses')"
+                    },
+                    "normalBalance": {
+                      ".validate": "newData.isString() && (newData.val() === 'Debit' || newData.val() === 'Credit')"
+                    },
+                    "statement": {
+                      ".validate": "newData.isString() && (newData.val() === 'Balance Sheet' || newData.val() === 'Income Statement')"
+                    },
+                    "openingBalance": {
+                      ".validate": "newData.isNumber() && newData.val() >= -1000000000000 && newData.val() <= 1000000000000"
+                    },
+                    "$other": {
+                      ".validate": false
+                    }
+                  }
+                },
+                "entries": {
+                  ".validate": "newData.hasChildren()",
+                  "$i": {
+                    ".validate": "newData.hasChildren(['id', 'date', 'description', 'lines'])",
+                    "id": {
+                      ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,64}$/)"
+                    },
+                    "date": {
+                      ".validate": "newData.isString() && newData.val().matches(/^(19[0-9][0-9]|2[0-9][0-9][0-9])-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-9]))$/)"
+                    },
+                    "description": {
+                      ".validate": "newData.isString() && newData.val().length <= 200"
+                    },
+                    "lines": {
+                      ".validate": "newData.hasChildren()",
+                      "$j": {
+                        ".validate": "newData.hasChildren(['accountCode', 'debit', 'credit'])",
+                        "accountCode": {
+                          ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,20}$/)"
+                        },
+                        "debit": {
+                          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000"
+                        },
+                        "credit": {
+                          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000"
+                        },
+                        "note": {
+                          ".validate": "newData.isString() && newData.val().length <= 120"
+                        },
+                        "$other": {
+                          ".validate": false
+                        }
+                      }
+                    },
+                    "$other": {
+                      ".validate": false
+                    }
+                  }
+                },
+                "entriesEmpty": {
+                  ".validate": "newData.isBoolean() && newData.val() === true"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              },
+              "manufacturing": {
+                ".validate": "newData.hasChildren(['companyInfo', 'accounts']) && (newData.hasChild('entries') || newData.child('entriesEmpty').val() === true)",
+                "companyInfo": {
+                  ".validate": "newData.hasChildren(['name'])",
+                  "name": {
+                    ".validate": "newData.isString() && newData.val().length <= 80"
+                  },
+                  "tagline": {
+                    ".validate": "newData.isString() && newData.val().length <= 160"
+                  },
+                  "$other": {
+                    ".validate": false
+                  }
+                },
+                "accounts": {
+                  ".validate": "newData.hasChildren()",
+                  "$i": {
+                    ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement']) && ((newData.child('category').val() === 'Assets' && (newData.child('subCategory').val() === 'Current Assets' || newData.child('subCategory').val() === 'Fixed Assets')) || (newData.child('category').val() === 'Liabilities' && (newData.child('subCategory').val() === 'Current Liabilities' || newData.child('subCategory').val() === 'Long-Term Liabilities')) || (newData.child('category').val() === 'Equity' && newData.child('subCategory').val() === 'Shareholders Equity') || (newData.child('category').val() === 'Revenue' && newData.child('subCategory').val() === 'Operating Revenue') || (newData.child('category').val() === 'Expenses' && (newData.child('subCategory').val() === 'Cost of Goods Sold' || newData.child('subCategory').val() === 'Operating Expenses'))) && (((newData.child('category').val() === 'Revenue' || newData.child('category').val() === 'Expenses') && newData.child('statement').val() === 'Income Statement') || ((newData.child('category').val() === 'Assets' || newData.child('category').val() === 'Liabilities' || newData.child('category').val() === 'Equity') && newData.child('statement').val() === 'Balance Sheet'))",
+                    "code": {
+                      ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,20}$/)"
+                    },
+                    "name": {
+                      ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+                    },
+                    "category": {
+                      ".validate": "newData.isString() && (newData.val() === 'Assets' || newData.val() === 'Liabilities' || newData.val() === 'Equity' || newData.val() === 'Revenue' || newData.val() === 'Expenses')"
+                    },
+                    "subCategory": {
+                      ".validate": "newData.isString() && (newData.val() === 'Current Assets' || newData.val() === 'Fixed Assets' || newData.val() === 'Current Liabilities' || newData.val() === 'Long-Term Liabilities' || newData.val() === 'Shareholders Equity' || newData.val() === 'Operating Revenue' || newData.val() === 'Cost of Goods Sold' || newData.val() === 'Operating Expenses')"
+                    },
+                    "normalBalance": {
+                      ".validate": "newData.isString() && (newData.val() === 'Debit' || newData.val() === 'Credit')"
+                    },
+                    "statement": {
+                      ".validate": "newData.isString() && (newData.val() === 'Balance Sheet' || newData.val() === 'Income Statement')"
+                    },
+                    "openingBalance": {
+                      ".validate": "newData.isNumber() && newData.val() >= -1000000000000 && newData.val() <= 1000000000000"
+                    },
+                    "$other": {
+                      ".validate": false
+                    }
+                  }
+                },
+                "entries": {
+                  ".validate": "newData.hasChildren()",
+                  "$i": {
+                    ".validate": "newData.hasChildren(['id', 'date', 'description', 'lines'])",
+                    "id": {
+                      ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,64}$/)"
+                    },
+                    "date": {
+                      ".validate": "newData.isString() && newData.val().matches(/^(19[0-9][0-9]|2[0-9][0-9][0-9])-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-9]))$/)"
+                    },
+                    "description": {
+                      ".validate": "newData.isString() && newData.val().length <= 200"
+                    },
+                    "lines": {
+                      ".validate": "newData.hasChildren()",
+                      "$j": {
+                        ".validate": "newData.hasChildren(['accountCode', 'debit', 'credit'])",
+                        "accountCode": {
+                          ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,20}$/)"
+                        },
+                        "debit": {
+                          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000"
+                        },
+                        "credit": {
+                          ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000"
+                        },
+                        "note": {
+                          ".validate": "newData.isString() && newData.val().length <= 120"
+                        },
+                        "$other": {
+                          ".validate": false
+                        }
+                      }
+                    },
+                    "$other": {
+                      ".validate": false
+                    }
+                  }
+                },
+                "entriesEmpty": {
+                  ".validate": "newData.isBoolean() && newData.val() === true"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              },
+              "$other": {
+                ".validate": false
+              }
+            },
+            "version": {
+              ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 1 && newData.val() <= 1000000000"
+            },
+            "updatedAt": {
+              ".validate": "newData.isNumber() && newData.val() >= 1577836800000 && newData.val() <= now + 300000"
+            },
+            "by": {
+              ".validate": "newData.isString() && newData.val() === auth.uid"
+            },
+            "device": {
+              ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 64"
+            },
+            "entriesEmpty": {
+              ".validate": "newData.isBoolean() && newData.val() === true"
+            },
+            "$other": {
+              ".validate": false
+            },
+            ".write": "auth != null && auth.token.email_verified === true && auth.uid === $uid && ((!data.exists() && newData.exists()) || !newData.exists())",
+            ".validate": "!newData.exists() || (newData.hasChildren(['businessType', 'companyInfo', 'accounts', 'version', 'updatedAt', 'by', 'device', 'savedAt']) && (newData.hasChild('entries') || newData.child('entriesEmpty').val() === true) && newData.child('by').val() === auth.uid && newData.child('version').isNumber() && newData.child('version').val() % 1 === 0 && newData.child('version').val() >= 1 && newData.child('version').val() <= 1000000000)",
+            "savedAt": {
+              ".validate": "newData.isNumber() && newData.val() >= now - 300000 && newData.val() <= now + 300000"
+            }
+          }
+        },
+        "historyMeta": {
+          "$id": {
+            ".write": "auth != null && auth.token.email_verified === true && auth.uid === $uid && ((!data.exists() && newData.exists()) || !newData.exists())",
+            ".validate": "!newData.exists() || (newData.hasChildren(['version', 'by', 'at', 'action', 'accounts', 'entries']) && newData.child('by').val() === auth.uid)",
+            "version": {
+              ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 1 && newData.val() <= 1000000000"
+            },
+            "by": {
+              ".validate": "newData.isString() && newData.val() === auth.uid"
+            },
+            "at": {
+              ".validate": "newData.isNumber() && newData.val() >= now - 300000 && newData.val() <= now + 300000"
+            },
+            "action": {
+              ".validate": "newData.isString() && (newData.val() === 'save' || newData.val() === 'clear-all' || newData.val() === 'reset-sample' || newData.val() === 'restore' || newData.val() === 'force-overwrite')"
+            },
+            "accounts": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100000"
+            },
+            "entries": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000"
+            },
+            "$other": {
+              ".validate": false
+            }
+          },
+          ".indexOn": [
+            "version"
+          ]
+        },
+        "audit": {
+          ".indexOn": [
+            "at"
+          ],
+          "$id": {
+            ".write": "auth != null && auth.token.email_verified === true && auth.uid === $uid && !data.exists() && newData.exists()",
+            ".validate": "newData.hasChildren(['action', 'by', 'at', 'version']) && newData.child('by').val() === auth.uid",
+            "action": {
+              ".validate": "newData.isString() && (newData.val() === 'save' || newData.val() === 'clear-all' || newData.val() === 'reset-sample' || newData.val() === 'restore' || newData.val() === 'force-overwrite' || newData.val() === 'qr-create' || newData.val() === 'member-remove' || newData.val() === 'invite-rotate')"
+            },
+            "by": {
+              ".validate": "newData.isString() && newData.val() === auth.uid"
+            },
+            "at": {
+              ".validate": "newData.isNumber() && newData.val() >= now - 300000 && newData.val() <= now + 300000"
+            },
+            "version": {
+              ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 1000000000"
+            },
+            "detail": {
+              ".validate": "newData.isString() && newData.val().length <= 200"
+            },
+            "$other": {
+              ".validate": false
+            }
+          }
         }
       }
     },
@@ -434,7 +878,7 @@
       },
       "data": {
         ".read": "auth != null && auth.token.email_verified === true && root.child('company/members/' + auth.uid).exists()",
-        ".write": "auth != null && auth.token.email_verified === true && (root.child('company/members/' + auth.uid + '/role').val() === 'admin' || root.child('company/members/' + auth.uid + '/role').val() === 'member') && newData.exists() && newData.hasChildren(['businessType', 'companyInfo', 'accounts', 'version', 'updatedAt', 'by', 'device']) && (newData.hasChild('entries') || newData.child('entriesEmpty').val() === true) && newData.child('version').isNumber() && newData.child('version').val() === (data.child('version').isNumber() ? data.child('version').val() + 1 : 1) && newData.child('by').val() === auth.uid && newData.child('updatedAt').isNumber() && newData.child('updatedAt').val() >= 1577836800000 && newData.child('updatedAt').val() <= now + 300000 && (!data.child('updatedAt').isNumber() || newData.child('updatedAt').val() > data.child('updatedAt').val())",
+        ".write": "auth != null && auth.token.email_verified === true && (root.child('company/members/' + auth.uid + '/role').val() === 'admin' || root.child('company/members/' + auth.uid + '/role').val() === 'member') && newData.exists() && newData.hasChildren(['businessType', 'companyInfo', 'accounts', 'version', 'updatedAt', 'by', 'device']) && (newData.hasChild('entries') || newData.child('entriesEmpty').val() === true) && newData.child('version').isNumber() && newData.child('version').val() === (data.child('version').isNumber() ? data.child('version').val() + 1 : 1) && newData.child('by').val() === auth.uid && newData.child('updatedAt').isNumber() && newData.child('updatedAt').val() >= 1577836800000 && newData.child('updatedAt').val() <= now + 300000 && (!data.child('updatedAt').isNumber() || newData.child('updatedAt').val() > data.child('updatedAt').val()) && !(root.child('company/members/' + auth.uid + '/role').val() === 'member' && data.hasChild('entries') && newData.child('entriesEmpty').val() === true)",
         ".validate": "newData.hasChildren(['businessType', 'companyInfo', 'accounts', 'version', 'updatedAt', 'by', 'device']) && (newData.hasChild('entries') || newData.child('entriesEmpty').val() === true) && newData.child('version').isNumber() && newData.child('version').val() === (data.child('version').isNumber() ? data.child('version').val() + 1 : 1) && newData.child('by').val() === auth.uid && newData.child('updatedAt').isNumber() && newData.child('updatedAt').val() >= 1577836800000 && newData.child('updatedAt').val() <= now + 300000 && (!data.child('updatedAt').isNumber() || newData.child('updatedAt').val() > data.child('updatedAt').val())",
         "businessType": {
           ".validate": "newData.isString() && (newData.val() === 'trading' || newData.val() === 'service' || newData.val() === 'manufacturing')"
@@ -454,7 +898,7 @@
         "accounts": {
           ".validate": "newData.hasChildren()",
           "$i": {
-            ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement'])",
+            ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement']) && ((newData.child('category').val() === 'Assets' && (newData.child('subCategory').val() === 'Current Assets' || newData.child('subCategory').val() === 'Fixed Assets')) || (newData.child('category').val() === 'Liabilities' && (newData.child('subCategory').val() === 'Current Liabilities' || newData.child('subCategory').val() === 'Long-Term Liabilities')) || (newData.child('category').val() === 'Equity' && newData.child('subCategory').val() === 'Shareholders Equity') || (newData.child('category').val() === 'Revenue' && newData.child('subCategory').val() === 'Operating Revenue') || (newData.child('category').val() === 'Expenses' && (newData.child('subCategory').val() === 'Cost of Goods Sold' || newData.child('subCategory').val() === 'Operating Expenses'))) && (((newData.child('category').val() === 'Revenue' || newData.child('category').val() === 'Expenses') && newData.child('statement').val() === 'Income Statement') || ((newData.child('category').val() === 'Assets' || newData.child('category').val() === 'Liabilities' || newData.child('category').val() === 'Equity') && newData.child('statement').val() === 'Balance Sheet'))",
             "code": {
               ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,20}$/)"
             },
@@ -539,7 +983,7 @@
             "accounts": {
               ".validate": "newData.hasChildren()",
               "$i": {
-                ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement'])",
+                ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement']) && ((newData.child('category').val() === 'Assets' && (newData.child('subCategory').val() === 'Current Assets' || newData.child('subCategory').val() === 'Fixed Assets')) || (newData.child('category').val() === 'Liabilities' && (newData.child('subCategory').val() === 'Current Liabilities' || newData.child('subCategory').val() === 'Long-Term Liabilities')) || (newData.child('category').val() === 'Equity' && newData.child('subCategory').val() === 'Shareholders Equity') || (newData.child('category').val() === 'Revenue' && newData.child('subCategory').val() === 'Operating Revenue') || (newData.child('category').val() === 'Expenses' && (newData.child('subCategory').val() === 'Cost of Goods Sold' || newData.child('subCategory').val() === 'Operating Expenses'))) && (((newData.child('category').val() === 'Revenue' || newData.child('category').val() === 'Expenses') && newData.child('statement').val() === 'Income Statement') || ((newData.child('category').val() === 'Assets' || newData.child('category').val() === 'Liabilities' || newData.child('category').val() === 'Equity') && newData.child('statement').val() === 'Balance Sheet'))",
                 "code": {
                   ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,20}$/)"
                 },
@@ -629,7 +1073,7 @@
             "accounts": {
               ".validate": "newData.hasChildren()",
               "$i": {
-                ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement'])",
+                ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement']) && ((newData.child('category').val() === 'Assets' && (newData.child('subCategory').val() === 'Current Assets' || newData.child('subCategory').val() === 'Fixed Assets')) || (newData.child('category').val() === 'Liabilities' && (newData.child('subCategory').val() === 'Current Liabilities' || newData.child('subCategory').val() === 'Long-Term Liabilities')) || (newData.child('category').val() === 'Equity' && newData.child('subCategory').val() === 'Shareholders Equity') || (newData.child('category').val() === 'Revenue' && newData.child('subCategory').val() === 'Operating Revenue') || (newData.child('category').val() === 'Expenses' && (newData.child('subCategory').val() === 'Cost of Goods Sold' || newData.child('subCategory').val() === 'Operating Expenses'))) && (((newData.child('category').val() === 'Revenue' || newData.child('category').val() === 'Expenses') && newData.child('statement').val() === 'Income Statement') || ((newData.child('category').val() === 'Assets' || newData.child('category').val() === 'Liabilities' || newData.child('category').val() === 'Equity') && newData.child('statement').val() === 'Balance Sheet'))",
                 "code": {
                   ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,20}$/)"
                 },
@@ -719,7 +1163,7 @@
             "accounts": {
               ".validate": "newData.hasChildren()",
               "$i": {
-                ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement'])",
+                ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement']) && ((newData.child('category').val() === 'Assets' && (newData.child('subCategory').val() === 'Current Assets' || newData.child('subCategory').val() === 'Fixed Assets')) || (newData.child('category').val() === 'Liabilities' && (newData.child('subCategory').val() === 'Current Liabilities' || newData.child('subCategory').val() === 'Long-Term Liabilities')) || (newData.child('category').val() === 'Equity' && newData.child('subCategory').val() === 'Shareholders Equity') || (newData.child('category').val() === 'Revenue' && newData.child('subCategory').val() === 'Operating Revenue') || (newData.child('category').val() === 'Expenses' && (newData.child('subCategory').val() === 'Cost of Goods Sold' || newData.child('subCategory').val() === 'Operating Expenses'))) && (((newData.child('category').val() === 'Revenue' || newData.child('category').val() === 'Expenses') && newData.child('statement').val() === 'Income Statement') || ((newData.child('category').val() === 'Assets' || newData.child('category').val() === 'Liabilities' || newData.child('category').val() === 'Equity') && newData.child('statement').val() === 'Balance Sheet'))",
                 "code": {
                   ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,20}$/)"
                 },
@@ -814,12 +1258,459 @@
         "$other": {
           ".validate": false
         }
+      },
+      "history": {
+        "$id": {
+          "businessType": {
+            ".validate": "newData.isString() && (newData.val() === 'trading' || newData.val() === 'service' || newData.val() === 'manufacturing')"
+          },
+          "companyInfo": {
+            ".validate": "newData.hasChildren(['name'])",
+            "name": {
+              ".validate": "newData.isString() && newData.val().length <= 80"
+            },
+            "tagline": {
+              ".validate": "newData.isString() && newData.val().length <= 160"
+            },
+            "$other": {
+              ".validate": false
+            }
+          },
+          "accounts": {
+            ".validate": "newData.hasChildren()",
+            "$i": {
+              ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement']) && ((newData.child('category').val() === 'Assets' && (newData.child('subCategory').val() === 'Current Assets' || newData.child('subCategory').val() === 'Fixed Assets')) || (newData.child('category').val() === 'Liabilities' && (newData.child('subCategory').val() === 'Current Liabilities' || newData.child('subCategory').val() === 'Long-Term Liabilities')) || (newData.child('category').val() === 'Equity' && newData.child('subCategory').val() === 'Shareholders Equity') || (newData.child('category').val() === 'Revenue' && newData.child('subCategory').val() === 'Operating Revenue') || (newData.child('category').val() === 'Expenses' && (newData.child('subCategory').val() === 'Cost of Goods Sold' || newData.child('subCategory').val() === 'Operating Expenses'))) && (((newData.child('category').val() === 'Revenue' || newData.child('category').val() === 'Expenses') && newData.child('statement').val() === 'Income Statement') || ((newData.child('category').val() === 'Assets' || newData.child('category').val() === 'Liabilities' || newData.child('category').val() === 'Equity') && newData.child('statement').val() === 'Balance Sheet'))",
+              "code": {
+                ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,20}$/)"
+              },
+              "name": {
+                ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+              },
+              "category": {
+                ".validate": "newData.isString() && (newData.val() === 'Assets' || newData.val() === 'Liabilities' || newData.val() === 'Equity' || newData.val() === 'Revenue' || newData.val() === 'Expenses')"
+              },
+              "subCategory": {
+                ".validate": "newData.isString() && (newData.val() === 'Current Assets' || newData.val() === 'Fixed Assets' || newData.val() === 'Current Liabilities' || newData.val() === 'Long-Term Liabilities' || newData.val() === 'Shareholders Equity' || newData.val() === 'Operating Revenue' || newData.val() === 'Cost of Goods Sold' || newData.val() === 'Operating Expenses')"
+              },
+              "normalBalance": {
+                ".validate": "newData.isString() && (newData.val() === 'Debit' || newData.val() === 'Credit')"
+              },
+              "statement": {
+                ".validate": "newData.isString() && (newData.val() === 'Balance Sheet' || newData.val() === 'Income Statement')"
+              },
+              "openingBalance": {
+                ".validate": "newData.isNumber() && newData.val() >= -1000000000000 && newData.val() <= 1000000000000"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "entries": {
+            ".validate": "newData.hasChildren()",
+            "$i": {
+              ".validate": "newData.hasChildren(['id', 'date', 'description', 'lines'])",
+              "id": {
+                ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,64}$/)"
+              },
+              "date": {
+                ".validate": "newData.isString() && newData.val().matches(/^(19[0-9][0-9]|2[0-9][0-9][0-9])-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-9]))$/)"
+              },
+              "description": {
+                ".validate": "newData.isString() && newData.val().length <= 200"
+              },
+              "lines": {
+                ".validate": "newData.hasChildren()",
+                "$j": {
+                  ".validate": "newData.hasChildren(['accountCode', 'debit', 'credit'])",
+                  "accountCode": {
+                    ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,20}$/)"
+                  },
+                  "debit": {
+                    ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000"
+                  },
+                  "credit": {
+                    ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000"
+                  },
+                  "note": {
+                    ".validate": "newData.isString() && newData.val().length <= 120"
+                  },
+                  "$other": {
+                    ".validate": false
+                  }
+                }
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "books": {
+            ".validate": "newData.hasChildren()",
+            "trading": {
+              ".validate": "newData.hasChildren(['companyInfo', 'accounts']) && (newData.hasChild('entries') || newData.child('entriesEmpty').val() === true)",
+              "companyInfo": {
+                ".validate": "newData.hasChildren(['name'])",
+                "name": {
+                  ".validate": "newData.isString() && newData.val().length <= 80"
+                },
+                "tagline": {
+                  ".validate": "newData.isString() && newData.val().length <= 160"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              },
+              "accounts": {
+                ".validate": "newData.hasChildren()",
+                "$i": {
+                  ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement']) && ((newData.child('category').val() === 'Assets' && (newData.child('subCategory').val() === 'Current Assets' || newData.child('subCategory').val() === 'Fixed Assets')) || (newData.child('category').val() === 'Liabilities' && (newData.child('subCategory').val() === 'Current Liabilities' || newData.child('subCategory').val() === 'Long-Term Liabilities')) || (newData.child('category').val() === 'Equity' && newData.child('subCategory').val() === 'Shareholders Equity') || (newData.child('category').val() === 'Revenue' && newData.child('subCategory').val() === 'Operating Revenue') || (newData.child('category').val() === 'Expenses' && (newData.child('subCategory').val() === 'Cost of Goods Sold' || newData.child('subCategory').val() === 'Operating Expenses'))) && (((newData.child('category').val() === 'Revenue' || newData.child('category').val() === 'Expenses') && newData.child('statement').val() === 'Income Statement') || ((newData.child('category').val() === 'Assets' || newData.child('category').val() === 'Liabilities' || newData.child('category').val() === 'Equity') && newData.child('statement').val() === 'Balance Sheet'))",
+                  "code": {
+                    ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,20}$/)"
+                  },
+                  "name": {
+                    ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+                  },
+                  "category": {
+                    ".validate": "newData.isString() && (newData.val() === 'Assets' || newData.val() === 'Liabilities' || newData.val() === 'Equity' || newData.val() === 'Revenue' || newData.val() === 'Expenses')"
+                  },
+                  "subCategory": {
+                    ".validate": "newData.isString() && (newData.val() === 'Current Assets' || newData.val() === 'Fixed Assets' || newData.val() === 'Current Liabilities' || newData.val() === 'Long-Term Liabilities' || newData.val() === 'Shareholders Equity' || newData.val() === 'Operating Revenue' || newData.val() === 'Cost of Goods Sold' || newData.val() === 'Operating Expenses')"
+                  },
+                  "normalBalance": {
+                    ".validate": "newData.isString() && (newData.val() === 'Debit' || newData.val() === 'Credit')"
+                  },
+                  "statement": {
+                    ".validate": "newData.isString() && (newData.val() === 'Balance Sheet' || newData.val() === 'Income Statement')"
+                  },
+                  "openingBalance": {
+                    ".validate": "newData.isNumber() && newData.val() >= -1000000000000 && newData.val() <= 1000000000000"
+                  },
+                  "$other": {
+                    ".validate": false
+                  }
+                }
+              },
+              "entries": {
+                ".validate": "newData.hasChildren()",
+                "$i": {
+                  ".validate": "newData.hasChildren(['id', 'date', 'description', 'lines'])",
+                  "id": {
+                    ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,64}$/)"
+                  },
+                  "date": {
+                    ".validate": "newData.isString() && newData.val().matches(/^(19[0-9][0-9]|2[0-9][0-9][0-9])-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-9]))$/)"
+                  },
+                  "description": {
+                    ".validate": "newData.isString() && newData.val().length <= 200"
+                  },
+                  "lines": {
+                    ".validate": "newData.hasChildren()",
+                    "$j": {
+                      ".validate": "newData.hasChildren(['accountCode', 'debit', 'credit'])",
+                      "accountCode": {
+                        ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,20}$/)"
+                      },
+                      "debit": {
+                        ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000"
+                      },
+                      "credit": {
+                        ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000"
+                      },
+                      "note": {
+                        ".validate": "newData.isString() && newData.val().length <= 120"
+                      },
+                      "$other": {
+                        ".validate": false
+                      }
+                    }
+                  },
+                  "$other": {
+                    ".validate": false
+                  }
+                }
+              },
+              "entriesEmpty": {
+                ".validate": "newData.isBoolean() && newData.val() === true"
+              },
+              "$other": {
+                ".validate": false
+              }
+            },
+            "service": {
+              ".validate": "newData.hasChildren(['companyInfo', 'accounts']) && (newData.hasChild('entries') || newData.child('entriesEmpty').val() === true)",
+              "companyInfo": {
+                ".validate": "newData.hasChildren(['name'])",
+                "name": {
+                  ".validate": "newData.isString() && newData.val().length <= 80"
+                },
+                "tagline": {
+                  ".validate": "newData.isString() && newData.val().length <= 160"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              },
+              "accounts": {
+                ".validate": "newData.hasChildren()",
+                "$i": {
+                  ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement']) && ((newData.child('category').val() === 'Assets' && (newData.child('subCategory').val() === 'Current Assets' || newData.child('subCategory').val() === 'Fixed Assets')) || (newData.child('category').val() === 'Liabilities' && (newData.child('subCategory').val() === 'Current Liabilities' || newData.child('subCategory').val() === 'Long-Term Liabilities')) || (newData.child('category').val() === 'Equity' && newData.child('subCategory').val() === 'Shareholders Equity') || (newData.child('category').val() === 'Revenue' && newData.child('subCategory').val() === 'Operating Revenue') || (newData.child('category').val() === 'Expenses' && (newData.child('subCategory').val() === 'Cost of Goods Sold' || newData.child('subCategory').val() === 'Operating Expenses'))) && (((newData.child('category').val() === 'Revenue' || newData.child('category').val() === 'Expenses') && newData.child('statement').val() === 'Income Statement') || ((newData.child('category').val() === 'Assets' || newData.child('category').val() === 'Liabilities' || newData.child('category').val() === 'Equity') && newData.child('statement').val() === 'Balance Sheet'))",
+                  "code": {
+                    ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,20}$/)"
+                  },
+                  "name": {
+                    ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+                  },
+                  "category": {
+                    ".validate": "newData.isString() && (newData.val() === 'Assets' || newData.val() === 'Liabilities' || newData.val() === 'Equity' || newData.val() === 'Revenue' || newData.val() === 'Expenses')"
+                  },
+                  "subCategory": {
+                    ".validate": "newData.isString() && (newData.val() === 'Current Assets' || newData.val() === 'Fixed Assets' || newData.val() === 'Current Liabilities' || newData.val() === 'Long-Term Liabilities' || newData.val() === 'Shareholders Equity' || newData.val() === 'Operating Revenue' || newData.val() === 'Cost of Goods Sold' || newData.val() === 'Operating Expenses')"
+                  },
+                  "normalBalance": {
+                    ".validate": "newData.isString() && (newData.val() === 'Debit' || newData.val() === 'Credit')"
+                  },
+                  "statement": {
+                    ".validate": "newData.isString() && (newData.val() === 'Balance Sheet' || newData.val() === 'Income Statement')"
+                  },
+                  "openingBalance": {
+                    ".validate": "newData.isNumber() && newData.val() >= -1000000000000 && newData.val() <= 1000000000000"
+                  },
+                  "$other": {
+                    ".validate": false
+                  }
+                }
+              },
+              "entries": {
+                ".validate": "newData.hasChildren()",
+                "$i": {
+                  ".validate": "newData.hasChildren(['id', 'date', 'description', 'lines'])",
+                  "id": {
+                    ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,64}$/)"
+                  },
+                  "date": {
+                    ".validate": "newData.isString() && newData.val().matches(/^(19[0-9][0-9]|2[0-9][0-9][0-9])-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-9]))$/)"
+                  },
+                  "description": {
+                    ".validate": "newData.isString() && newData.val().length <= 200"
+                  },
+                  "lines": {
+                    ".validate": "newData.hasChildren()",
+                    "$j": {
+                      ".validate": "newData.hasChildren(['accountCode', 'debit', 'credit'])",
+                      "accountCode": {
+                        ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,20}$/)"
+                      },
+                      "debit": {
+                        ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000"
+                      },
+                      "credit": {
+                        ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000"
+                      },
+                      "note": {
+                        ".validate": "newData.isString() && newData.val().length <= 120"
+                      },
+                      "$other": {
+                        ".validate": false
+                      }
+                    }
+                  },
+                  "$other": {
+                    ".validate": false
+                  }
+                }
+              },
+              "entriesEmpty": {
+                ".validate": "newData.isBoolean() && newData.val() === true"
+              },
+              "$other": {
+                ".validate": false
+              }
+            },
+            "manufacturing": {
+              ".validate": "newData.hasChildren(['companyInfo', 'accounts']) && (newData.hasChild('entries') || newData.child('entriesEmpty').val() === true)",
+              "companyInfo": {
+                ".validate": "newData.hasChildren(['name'])",
+                "name": {
+                  ".validate": "newData.isString() && newData.val().length <= 80"
+                },
+                "tagline": {
+                  ".validate": "newData.isString() && newData.val().length <= 160"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              },
+              "accounts": {
+                ".validate": "newData.hasChildren()",
+                "$i": {
+                  ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement']) && ((newData.child('category').val() === 'Assets' && (newData.child('subCategory').val() === 'Current Assets' || newData.child('subCategory').val() === 'Fixed Assets')) || (newData.child('category').val() === 'Liabilities' && (newData.child('subCategory').val() === 'Current Liabilities' || newData.child('subCategory').val() === 'Long-Term Liabilities')) || (newData.child('category').val() === 'Equity' && newData.child('subCategory').val() === 'Shareholders Equity') || (newData.child('category').val() === 'Revenue' && newData.child('subCategory').val() === 'Operating Revenue') || (newData.child('category').val() === 'Expenses' && (newData.child('subCategory').val() === 'Cost of Goods Sold' || newData.child('subCategory').val() === 'Operating Expenses'))) && (((newData.child('category').val() === 'Revenue' || newData.child('category').val() === 'Expenses') && newData.child('statement').val() === 'Income Statement') || ((newData.child('category').val() === 'Assets' || newData.child('category').val() === 'Liabilities' || newData.child('category').val() === 'Equity') && newData.child('statement').val() === 'Balance Sheet'))",
+                  "code": {
+                    ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,20}$/)"
+                  },
+                  "name": {
+                    ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 80"
+                  },
+                  "category": {
+                    ".validate": "newData.isString() && (newData.val() === 'Assets' || newData.val() === 'Liabilities' || newData.val() === 'Equity' || newData.val() === 'Revenue' || newData.val() === 'Expenses')"
+                  },
+                  "subCategory": {
+                    ".validate": "newData.isString() && (newData.val() === 'Current Assets' || newData.val() === 'Fixed Assets' || newData.val() === 'Current Liabilities' || newData.val() === 'Long-Term Liabilities' || newData.val() === 'Shareholders Equity' || newData.val() === 'Operating Revenue' || newData.val() === 'Cost of Goods Sold' || newData.val() === 'Operating Expenses')"
+                  },
+                  "normalBalance": {
+                    ".validate": "newData.isString() && (newData.val() === 'Debit' || newData.val() === 'Credit')"
+                  },
+                  "statement": {
+                    ".validate": "newData.isString() && (newData.val() === 'Balance Sheet' || newData.val() === 'Income Statement')"
+                  },
+                  "openingBalance": {
+                    ".validate": "newData.isNumber() && newData.val() >= -1000000000000 && newData.val() <= 1000000000000"
+                  },
+                  "$other": {
+                    ".validate": false
+                  }
+                }
+              },
+              "entries": {
+                ".validate": "newData.hasChildren()",
+                "$i": {
+                  ".validate": "newData.hasChildren(['id', 'date', 'description', 'lines'])",
+                  "id": {
+                    ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,64}$/)"
+                  },
+                  "date": {
+                    ".validate": "newData.isString() && newData.val().matches(/^(19[0-9][0-9]|2[0-9][0-9][0-9])-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-9]))$/)"
+                  },
+                  "description": {
+                    ".validate": "newData.isString() && newData.val().length <= 200"
+                  },
+                  "lines": {
+                    ".validate": "newData.hasChildren()",
+                    "$j": {
+                      ".validate": "newData.hasChildren(['accountCode', 'debit', 'credit'])",
+                      "accountCode": {
+                        ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,20}$/)"
+                      },
+                      "debit": {
+                        ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000"
+                      },
+                      "credit": {
+                        ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000000000"
+                      },
+                      "note": {
+                        ".validate": "newData.isString() && newData.val().length <= 120"
+                      },
+                      "$other": {
+                        ".validate": false
+                      }
+                    }
+                  },
+                  "$other": {
+                    ".validate": false
+                  }
+                }
+              },
+              "entriesEmpty": {
+                ".validate": "newData.isBoolean() && newData.val() === true"
+              },
+              "$other": {
+                ".validate": false
+              }
+            },
+            "$other": {
+              ".validate": false
+            }
+          },
+          "version": {
+            ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 1 && newData.val() <= 1000000000"
+          },
+          "updatedAt": {
+            ".validate": "newData.isNumber() && newData.val() >= 1577836800000 && newData.val() <= now + 300000"
+          },
+          "by": {
+            ".validate": "newData.isString() && newData.val() === auth.uid"
+          },
+          "device": {
+            ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 64"
+          },
+          "entriesEmpty": {
+            ".validate": "newData.isBoolean() && newData.val() === true"
+          },
+          "$other": {
+            ".validate": false
+          },
+          ".write": "auth != null && auth.token.email_verified === true && (((root.child('company/members/' + auth.uid + '/role').val() === 'admin' || root.child('company/members/' + auth.uid + '/role').val() === 'member') && !data.exists() && newData.exists()) || (root.child('company/admin').val() === auth.uid && !newData.exists()))",
+          ".validate": "!newData.exists() || (newData.hasChildren(['businessType', 'companyInfo', 'accounts', 'version', 'updatedAt', 'by', 'device', 'savedAt']) && (newData.hasChild('entries') || newData.child('entriesEmpty').val() === true) && newData.child('by').val() === auth.uid && newData.child('version').isNumber() && newData.child('version').val() % 1 === 0 && newData.child('version').val() >= 1 && newData.child('version').val() <= 1000000000)",
+          "savedAt": {
+            ".validate": "newData.isNumber() && newData.val() >= now - 300000 && newData.val() <= now + 300000"
+          }
+        },
+        ".read": "auth != null && auth.token.email_verified === true && root.child('company/admin').val() === auth.uid"
+      },
+      "historyMeta": {
+        "$id": {
+          ".write": "auth != null && auth.token.email_verified === true && (((root.child('company/members/' + auth.uid + '/role').val() === 'admin' || root.child('company/members/' + auth.uid + '/role').val() === 'member') && !data.exists() && newData.exists()) || (root.child('company/admin').val() === auth.uid && !newData.exists()))",
+          ".validate": "!newData.exists() || (newData.hasChildren(['version', 'by', 'at', 'action', 'accounts', 'entries']) && newData.child('by').val() === auth.uid)",
+          "version": {
+            ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 1 && newData.val() <= 1000000000"
+          },
+          "by": {
+            ".validate": "newData.isString() && newData.val() === auth.uid"
+          },
+          "at": {
+            ".validate": "newData.isNumber() && newData.val() >= now - 300000 && newData.val() <= now + 300000"
+          },
+          "action": {
+            ".validate": "newData.isString() && (newData.val() === 'save' || newData.val() === 'clear-all' || newData.val() === 'reset-sample' || newData.val() === 'restore' || newData.val() === 'force-overwrite')"
+          },
+          "accounts": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 100000"
+          },
+          "entries": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 1000000"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        ".read": "auth != null && auth.token.email_verified === true && root.child('company/admin').val() === auth.uid",
+        ".indexOn": [
+          "version"
+        ]
+      },
+      "audit": {
+        ".indexOn": [
+          "at"
+        ],
+        "$id": {
+          ".write": "auth != null && auth.token.email_verified === true && (root.child('company/members/' + auth.uid + '/role').val() === 'admin' || root.child('company/members/' + auth.uid + '/role').val() === 'member') && !data.exists() && newData.exists()",
+          ".validate": "newData.hasChildren(['action', 'by', 'at', 'version']) && newData.child('by').val() === auth.uid",
+          "action": {
+            ".validate": "newData.isString() && (newData.val() === 'save' || newData.val() === 'clear-all' || newData.val() === 'reset-sample' || newData.val() === 'restore' || newData.val() === 'force-overwrite' || newData.val() === 'qr-create' || newData.val() === 'member-remove' || newData.val() === 'invite-rotate')"
+          },
+          "by": {
+            ".validate": "newData.isString() && newData.val() === auth.uid"
+          },
+          "at": {
+            ".validate": "newData.isNumber() && newData.val() >= now - 300000 && newData.val() <= now + 300000"
+          },
+          "version": {
+            ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 1000000000"
+          },
+          "detail": {
+            ".validate": "newData.isString() && newData.val().length <= 200"
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        ".read": "auth != null && auth.token.email_verified === true && root.child('company/admin').val() === auth.uid"
       }
     },
     "shared": {
       "$t": {
         ".read": "data.child('expiresAt').val() > now",
-        ".write": "auth != null && auth.token.email_verified === true && ((newData.exists() && newData.hasChildren(['businessType', 'companyInfo', 'accounts', 'version', 'updatedAt', 'by', 'device', 'owner', 'expiresAt']) && (newData.hasChild('entries') || newData.child('entriesEmpty').val() === true) && newData.child('owner').val() === auth.uid && newData.child('by').val() === auth.uid && newData.child('version').isNumber() && newData.child('version').val() % 1 === 0 && newData.child('version').val() >= 0 && newData.child('version').val() <= 1000000000 && newData.child('updatedAt').isNumber() && newData.child('updatedAt').val() >= 1577836800000 && newData.child('updatedAt').val() <= now + 300000 && newData.child('expiresAt').isNumber() && (!data.exists() ? (newData.child('expiresAt').val() > now && newData.child('expiresAt').val() <= now + 2100000) : (data.child('owner').val() === auth.uid && newData.child('expiresAt').val() === data.child('expiresAt').val() && (!data.child('updatedAt').isNumber() || newData.child('updatedAt').val() > data.child('updatedAt').val()) && (!data.child('version').isNumber() || newData.child('version').val() >= data.child('version').val())))) || (!newData.exists() && data.child('owner').val() === auth.uid))",
+        ".write": "auth != null && auth.token.email_verified === true && ((newData.exists() && !root.child('sharedTombstones/' + $t).exists() && newData.hasChildren(['businessType', 'companyInfo', 'accounts', 'version', 'updatedAt', 'by', 'device', 'owner', 'expiresAt']) && (newData.hasChild('entries') || newData.child('entriesEmpty').val() === true) && newData.child('owner').val() === auth.uid && newData.child('by').val() === auth.uid && newData.child('version').isNumber() && newData.child('version').val() % 1 === 0 && newData.child('version').val() >= 0 && newData.child('version').val() <= 1000000000 && newData.child('updatedAt').isNumber() && newData.child('updatedAt').val() >= 1577836800000 && newData.child('updatedAt').val() <= now + 300000 && newData.child('expiresAt').isNumber() && (!data.exists() ? (newData.child('expiresAt').val() > now && newData.child('expiresAt').val() <= now + 2100000) : (data.child('owner').val() === auth.uid && newData.child('expiresAt').val() === data.child('expiresAt').val() && (!data.child('updatedAt').isNumber() || newData.child('updatedAt').val() > data.child('updatedAt').val()) && (!data.child('version').isNumber() || newData.child('version').val() >= data.child('version').val())))) || (!newData.exists() && data.child('owner').val() === auth.uid))",
         ".validate": "newData.hasChildren(['businessType', 'companyInfo', 'accounts', 'version', 'updatedAt', 'by', 'device', 'owner', 'expiresAt']) && (newData.hasChild('entries') || newData.child('entriesEmpty').val() === true) && newData.child('owner').val() === auth.uid && newData.child('by').val() === auth.uid && newData.child('version').isNumber() && newData.child('version').val() % 1 === 0 && newData.child('version').val() >= 0 && newData.child('version').val() <= 1000000000 && newData.child('updatedAt').isNumber() && newData.child('updatedAt').val() >= 1577836800000 && newData.child('updatedAt').val() <= now + 300000 && newData.child('expiresAt').isNumber() && (!data.exists() ? (newData.child('expiresAt').val() > now && newData.child('expiresAt').val() <= now + 2100000) : (data.child('owner').val() === auth.uid && newData.child('expiresAt').val() === data.child('expiresAt').val() && (!data.child('updatedAt').isNumber() || newData.child('updatedAt').val() > data.child('updatedAt').val()) && (!data.child('version').isNumber() || newData.child('version').val() >= data.child('version').val()))) && newData.child('expiresAt').val() <= now + 2100000 && (!data.exists() ? newData.child('expiresAt').val() > now : newData.child('expiresAt').val() >= now - 300000)",
         "businessType": {
           ".validate": "newData.isString() && (newData.val() === 'trading' || newData.val() === 'service' || newData.val() === 'manufacturing')"
@@ -839,7 +1730,7 @@
         "accounts": {
           ".validate": "newData.hasChildren()",
           "$i": {
-            ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement'])",
+            ".validate": "newData.hasChildren(['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement']) && ((newData.child('category').val() === 'Assets' && (newData.child('subCategory').val() === 'Current Assets' || newData.child('subCategory').val() === 'Fixed Assets')) || (newData.child('category').val() === 'Liabilities' && (newData.child('subCategory').val() === 'Current Liabilities' || newData.child('subCategory').val() === 'Long-Term Liabilities')) || (newData.child('category').val() === 'Equity' && newData.child('subCategory').val() === 'Shareholders Equity') || (newData.child('category').val() === 'Revenue' && newData.child('subCategory').val() === 'Operating Revenue') || (newData.child('category').val() === 'Expenses' && (newData.child('subCategory').val() === 'Cost of Goods Sold' || newData.child('subCategory').val() === 'Operating Expenses'))) && (((newData.child('category').val() === 'Revenue' || newData.child('category').val() === 'Expenses') && newData.child('statement').val() === 'Income Statement') || ((newData.child('category').val() === 'Assets' || newData.child('category').val() === 'Liabilities' || newData.child('category').val() === 'Equity') && newData.child('statement').val() === 'Balance Sheet'))",
             "code": {
               ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,20}$/)"
             },
@@ -1204,6 +2095,25 @@
       },
       "$other": {
         ".validate": false
+      }
+    },
+    "sharedTombstones": {
+      "$t": {
+        ".read": true,
+        ".write": "auth != null && auth.token.email_verified === true && !data.exists() && newData.exists() && newData.child('owner').val() === auth.uid && root.child('shared/' + $t + '/owner').val() === auth.uid",
+        ".validate": "newData.hasChildren(['owner', 'at'])",
+        "owner": {
+          ".validate": "newData.isString() && newData.val() === auth.uid"
+        },
+        "at": {
+          ".validate": "newData.isNumber() && newData.val() >= now - 300000 && newData.val() <= now + 300000"
+        },
+        "expiresAt": {
+          ".validate": "newData.isNumber() && newData.val() >= 1577836800000 && newData.val() <= now + 2100000"
+        },
+        "$other": {
+          ".validate": false
+        }
       }
     }
   }
