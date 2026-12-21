@@ -157,7 +157,6 @@ window.mmValidateBook = function (raw) {
         'Revenue': ['Operating Revenue'],
         'Expenses': ['Cost of Goods Sold', 'Operating Expenses']
     };
-    var STATEMENTS = ['Balance Sheet', 'Income Statement'];
     var MAX_AMOUNT = 1e12;
     function err(msg) { if (errors.length < 100) errors.push(msg); }
     function isObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
@@ -308,15 +307,18 @@ window.mmValidateBook = function (raw) {
             if (!category) return drop('invalid category');
             var normalBalance = canon(a.normalBalance, ['Debit', 'Credit'], 'account[' + i + '].normalBalance');
             if (!normalBalance) return drop('invalid normalBalance');
-            var statement;
-            if (a.statement === undefined || a.statement === null || a.statement === '') {
-                // Derived, never silent: counted so the caller warns.
+            // Statement is fully determined by category (rules enforce
+            // the same pairing). Derive it always; a missing, invalid,
+            // case-variant or category-mismatched value is a counted
+            // coercion (quarantine-warned), never silent and never a
+            // whole-account drop for a field we can derive exactly.
+            var statement = (category === 'Revenue' || category === 'Expenses') ? 'Income Statement' : 'Balance Sheet';
+            if (a.statement !== statement) {
                 dropped.coercions++;
-                err('account[' + i + '].statement: missing, derived from category');
-                statement = (category === 'Revenue' || category === 'Expenses') ? 'Income Statement' : 'Balance Sheet';
-            } else {
-                statement = canon(a.statement, STATEMENTS, 'account[' + i + '].statement');
-                if (!statement) return drop('invalid statement');
+                err('account[' + i + '].statement: ' +
+                    (a.statement === undefined || a.statement === null || a.statement === ''
+                        ? 'missing' : 'invalid/mismatched') +
+                    ', derived from category');
             }
             // No silent subCategory fix-up: an unknown/missing value
             // quarantines the account (its entries then drop as
@@ -495,6 +497,38 @@ function showConfirmModal(title, message, onConfirm, onCancel) {
 // are preserved verbatim in booksByType (quarantined, not adopted —
 // the type switch refuses them) so a later save cannot overwrite
 // them with an empty book either.
+// Preserve raw records + hold cloud saving (mm-cloud enforces the
+// hold in attemptPush/flushPush/mirror) so a sanitized state can
+// never silently overwrite quarantined records. Accumulates with
+// any earlier backup instead of replacing it.
+function mmPreserveQuarantine(raw, dropped, source) {
+    window.mmQuarantineHold = true;
+    try {
+        const mmAt = STORAGE_KEYS.ENTRIES.indexOf('@');
+        const mmSuf = mmAt >= 0 ? STORAGE_KEYS.ENTRIES.slice(mmAt) : '';
+        if (!mmSuf) return;
+        // Persisted/shared hold flag (cycle-2): other tabs and reloads
+        // must see the hold, not just this tab's in-memory flag.
+        try { localStorage.setItem('mm_quarantine_hold' + mmSuf, '1'); } catch (e) {}
+        let previous = null;
+        try { previous = JSON.parse(localStorage.getItem('mm_quarantine' + mmSuf) || 'null'); } catch (e) {}
+        const payload = JSON.stringify(previous
+            ? { at: Date.now(), source, dropped, raw, previous }
+            : { at: Date.now(), source, dropped, raw });
+        if (payload.length < 2000000) localStorage.setItem('mm_quarantine' + mmSuf, payload);
+        else {
+            // Too large to preserve locally: never silent. The hold
+            // still applies; acknowledging would lose these records.
+            showToast('WARNING: the quarantine backup was TOO LARGE to store on this device' +
+                (previous ? ' (the earlier backup was kept; these newest records are not in it)'
+                          : ' (no local backup of these records exists)') +
+                '. Cloud saving stays paused — do NOT acknowledge until the records are safely exported elsewhere.', 'error');
+        }
+    } catch (e) {
+        try { showToast('WARNING: the quarantine backup could not be stored on this device (storage full/blocked). Cloud saving stays paused — do NOT acknowledge until the records are safely exported elsewhere.', 'error'); } catch (e2) {}
+    }
+}
+
 function loadSystemData() {
     let loadFailed = false;
     let emptyGuarded = false;
@@ -603,27 +637,24 @@ function loadSystemData() {
     }
     updateBusinessTemplateButtons();
     applyCompanyInfoToUI();
+    if (loadFailed || emptyGuarded || droppedTotal > 0) {
+        // Preserve the raw saved data + hold cloud saving in ALL of
+        // these branches (previously the emptyGuarded branch skipped
+        // the hold, so the next flush overwrote the quarantined
+        // records with the sanitized/template state).
+        mmPreserveQuarantine({
+            company: localStorage.getItem(STORAGE_KEYS.COMPANY),
+            accounts: localStorage.getItem(STORAGE_KEYS.ACCOUNTS),
+            entries: localStorage.getItem(STORAGE_KEYS.ENTRIES),
+            books: localStorage.getItem(STORAGE_KEYS.BOOKS)
+        }, Math.max(droppedTotal, 1), loadFailed ? 'damaged local cache' : 'local cache');
+    }
     if (loadFailed) {
-        showToast('Saved data on this device was damaged, so the sample books were loaded instead. Nothing was half-loaded.', 'error');
+        showToast('Saved data on this device was damaged, so the sample books were loaded instead. Nothing was half-loaded, and cloud saving is held until you export/acknowledge the quarantine backup.', 'error');
     } else if (emptyGuarded) {
-        showToast(`Saved books on this device were empty or invalid and were NOT loaded over your books (${droppedTotal} record(s) quarantined). Nothing was overwritten.`, 'error');
+        showToast(`Saved books on this device were empty or invalid and were NOT loaded over your books (${droppedTotal} record(s) quarantined). Nothing was overwritten; cloud saving is held until you export/acknowledge.`, 'error');
     } else if (droppedTotal > 0) {
-        showToast(`Some saved records were invalid and were quarantined (${droppedTotal} dropped/fixed) so they cannot break your books.`, 'error');
-        // Preserve raw + hold cloud saving (mm-cloud enforces the hold)
-        // so the cleaned state cannot permanently overwrite the records.
-        try {
-            const mmAt = STORAGE_KEYS.ENTRIES.indexOf('@');
-            const mmSuf = mmAt >= 0 ? STORAGE_KEYS.ENTRIES.slice(mmAt) : '';
-            if (mmSuf) {
-                const payload = JSON.stringify({ at: Date.now(), source: 'local cache', dropped: droppedTotal,
-                    raw: { company: localStorage.getItem(STORAGE_KEYS.COMPANY),
-                        accounts: localStorage.getItem(STORAGE_KEYS.ACCOUNTS),
-                        entries: localStorage.getItem(STORAGE_KEYS.ENTRIES),
-                        books: localStorage.getItem(STORAGE_KEYS.BOOKS) } });
-                if (payload.length < 2000000) localStorage.setItem('mm_quarantine' + mmSuf, payload);
-                window.mmQuarantineHold = true;
-            }
-        } catch (e) {}
+        showToast(`Some saved records were invalid and were quarantined (${droppedTotal} dropped/fixed) so they cannot break your books. Cloud saving is held until you export/acknowledge.`, 'error');
     }
 }
 
@@ -706,8 +737,12 @@ function normalizeBook(book) {
     }
     const droppedTotal = window.mmDroppedTotal(validated.dropped);
     if (droppedTotal > 0) {
+        // Type-switch drops: preserve the RAW book and hold cloud
+        // saving — otherwise saveSystemData() right after the switch
+        // pushes the sanitized book over the quarantined records.
         console.warn('Money Mind: quarantined invalid records', validated);
-        showToast(`Some records in those books were invalid and were quarantined (${droppedTotal} dropped/fixed).`, 'error');
+        mmPreserveQuarantine(book, droppedTotal, 'type-switch books');
+        showToast(`Some records in those books were invalid and were quarantined (${droppedTotal} dropped/fixed). Cloud saving is held until you export/acknowledge via the Quarantine button.`, 'error');
     }
     return out;
 }
@@ -2912,6 +2947,10 @@ async function buildExpiringDashboardUrl() {
         return '';
     }
     qrLastError = '';
+    // Reopening reuses the live token with its ORIGINAL expiry:
+    // the countdown must show that, not a fresh 30 minutes.
+    if (typeof window.mmSharedExpiresAt === 'number' && window.mmSharedExpiresAt > 0)
+        qrExpiresAt = window.mmSharedExpiresAt;
     qrDataFingerprint = currentDataFingerprint();
     const sep = base.includes('?') ? '&' : '?';
     currentQrUrl = `${base}${sep}exp=${qrExpiresAt}#d=${encodeURIComponent(token)}${window.mmSharedOwner ? '&o=' + encodeURIComponent(window.mmSharedOwner) : ''}`;
@@ -3039,7 +3078,7 @@ async function copyDashboardUrl() {
     tmp.setSelectionRange(0, 99999);
     try {
         document.execCommand('copy');
-        showToast('Dashboard link copied — valid for 30 minutes!', 'success');
+        showToast('Dashboard link copied — valid for about ' + Math.max(1, Math.ceil((qrExpiresAt - Date.now()) / 60000)) + ' more minute(s)!', 'success');
     } catch (err) {
         showToast('Unable to copy URL automatically.', 'error');
     }

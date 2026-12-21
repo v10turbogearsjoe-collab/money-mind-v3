@@ -6,7 +6,24 @@
    Round-2: edition-scoped keys, dirty+fingerprint arbitration, refused
    adopt never advances base. Round-3: history snapshots + append-only
    audit, per-tab dirty/backup (cross-tab safe), quarantine hold, QR
-   tombstones + same-token updates, offline enter from cache. */
+   tombstones + same-token updates, offline enter from cache.
+   Cycle-1: quarantine hold enforced in attemptPush/flushPush/mirror
+   (every path), deterministic history/meta/audit ids bound by rules
+   to the committed doc (versionKey), snapshot-before-replace in
+   rules, awaited snapshot before dirty clears, verified prune.
+   Cycle-2: rules bind versionKey === 'v'+version; admin/owner can
+   clear provably mismatched (poisoned) history/meta/audit slots and
+   re-snapshot; recovered per-tab dirty/backup cleared by key once
+   resolved; historyMeta counts uncapped; snapshotBy-vs-author shown
+   and history content verified where readable; member removal
+   rotates the invite FIRST; quarantine hold persisted/shared.
+   Cycle-3: history/meta/audit CREATE for a save slot is rules-bound
+   to the doc author or the company admin (owner in multi), legacy
+   slot included — a member cannot squat another author's slot, and
+   a missing snapshot pauses saving until author/admin snapshots it.
+   Permission-retry checks ensureSnapshot and holds instead of blind
+   retrying; History panel probes the current/legacy slot and offers
+   Clear + re-snapshot when squatted/missing/never snapshotted. */
 (function () {
   const ED = document.currentScript.dataset.edition === 'company' ? 'company' : 'multi';
   /* ===== CONFIG — Money Mind v3 Firebase project (money-mind-v3).
@@ -29,7 +46,9 @@
   const arr = v => Array.isArray(v) ? v : (v && typeof v === 'object' ? Object.values(v) : []);
   const me = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join(''); // tab/device id, 128-bit
   let myRole = ''; window.mmRole = ''; window.mmQuarantineHold = false;
-  let auditAction = 'save'; // app sets window.mmAuditAction for destructive/restore saves
+  let auditAction = 'save', auditActionFp = null; // app sets window.mmAuditAction for destructive/restore saves
+  let snapshotPending = null; // committed doc whose snapshot/audit still must land before any overwrite
+  let lastHoldToast = 0;
   const newCode = () => [...crypto.getRandomValues(new Uint8Array(10))].map(b => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 32]).join('');
   const SV = () => firebase.database.ServerValue.TIMESTAMP; // server clock, never the device clock
   const verOf = d => (d && typeof d.version === 'number' && isFinite(d.version)) ? Math.floor(d.version) : 0; // legacy doc = 0
@@ -67,10 +86,13 @@
   const dirtyDocKeyFor = uid => 'mm_dirty_doc' + sufFor(uid) + '@' + me;
   const presenceKeyFor = (uid, tab) => 'mm_tab' + sufFor(uid) + '@' + tab;
   const quarantineKeyFor = uid => 'mm_quarantine' + sufFor(uid);
+  const quarantineHoldKeyFor = uid => 'mm_quarantine_hold' + sufFor(uid);
   const roleKeyFor = uid => 'mm_role' + sufFor(uid);
   const isLiveTab = (uid, tab) => {
     if (!tab || tab === me) return false;
-    try { const t = Number(localStorage.getItem(presenceKeyFor(uid, tab))); return t > 0 && Date.now() - t < 7000; }
+    // 90s expiry: background tabs throttle the 2s heartbeat; a live
+    // tab must not look dead and lose its dirty-flag protection.
+    try { const t = Number(localStorage.getItem(presenceKeyFor(uid, tab))); return t > 0 && Date.now() - t < 90000; }
     catch (e) { return false; }
   };
   // Original (unsuffixed) local-cache keys, captured before enter() suffixes them.
@@ -106,17 +128,66 @@
   // overwrite the cloud copy that still contains those records.
   function updateQuarantineBtn() {
     const b = $('mm-quar');
-    if (b) b.classList.toggle('hidden', !window.mmQuarantineHold);
+    if (b) b.classList.toggle('hidden', !quarantineHeld());
   }
-  function holdQuarantine(raw, dropped, source) {
-    if (isDash || !enteredUid || !dropped) return;
-    window.mmQuarantineHold = true;
+  // Cycle-2: the hold is persisted per edition+uid and read live, so it
+  // is shared across tabs and survives reload — a second tab (or a
+  // refresh) can no longer save sanitized books over quarantined
+  // records just because its in-memory flag started false. app.js sets
+  // the same key when it preserves quarantined records at load.
+  function setQuarantineHold(on) {
+    window.mmQuarantineHold = !!on;
     try {
-      const payload = JSON.stringify({ at: Date.now(), source, dropped, raw });
-      if (payload.length < 2000000) localStorage.setItem(quarantineKeyFor(enteredUid), payload);
+      if (enteredUid) {
+        if (on) localStorage.setItem(quarantineHoldKeyFor(enteredUid), '1');
+        else localStorage.removeItem(quarantineHoldKeyFor(enteredUid));
+      }
     } catch (e) {}
     updateQuarantineBtn();
-    toast(dropped + ' invalid record(s) were quarantined (' + source + '). Cloud saving is paused so they are not permanently deleted. Export the backup or acknowledge to resume saving.',
+  }
+  const quarantineHeld = () => {
+    if (window.mmQuarantineHold) return true;
+    try {
+      if (enteredUid && localStorage.getItem(quarantineHoldKeyFor(enteredUid)) === '1') {
+        window.mmQuarantineHold = true;
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  };
+  function holdToast() {
+    if (Date.now() - lastHoldToast < 10000) return;
+    lastHoldToast = Date.now();
+    toast('Cloud saving is paused by the quarantine hold. Review the quarantined records (Quarantine button, bottom-right) to export/acknowledge before any save can overwrite them.', 'error',
+      { label: 'Review', onClick: () => window.mmReviewQuarantine() });
+  }
+  function holdQuarantine(raw, dropped, source) {
+    if (isDash || !dropped) return;
+    setQuarantineHold(true);
+    let backupTooLarge = false, hadPrevious = false;
+    try {
+      if (enteredUid) {
+        // Accumulate: a second quarantine must never overwrite the first
+        // preserved backup. If the combined payload is too large, keep
+        // the earlier backup (hold still applies either way) — but say
+        // so loudly: these records are then NOT in any local backup.
+        let previous = null;
+        try { previous = JSON.parse(localStorage.getItem(quarantineKeyFor(enteredUid)) || 'null'); } catch (e) {}
+        hadPrevious = !!previous;
+        const payload = JSON.stringify(previous
+          ? { at: Date.now(), source, dropped, raw, previous }
+          : { at: Date.now(), source, dropped, raw });
+        if (payload.length < 2000000) localStorage.setItem(quarantineKeyFor(enteredUid), payload);
+        else backupTooLarge = true;
+      }
+    } catch (e) { backupTooLarge = true; } // quota/blocked storage: same warning
+    updateQuarantineBtn();
+    toast(dropped + ' invalid record(s) were quarantined (' + source + '). Cloud saving is paused so they are not permanently deleted. Export the backup or acknowledge to resume saving.' +
+      (backupTooLarge
+        ? ' WARNING: the quarantine backup was TOO LARGE to store on this device' +
+          (hadPrevious ? ' (the earlier backup was kept; these newest records are not in it)' : ' (no local backup of these records exists)') +
+          ' — do NOT acknowledge until the cloud copy is safely exported elsewhere.'
+        : ''),
       'error', { label: 'Review', onClick: () => window.mmReviewQuarantine() });
   }
   window.mmExportQuarantine = function () {
@@ -137,8 +208,7 @@
       return;
     }
     if (confirm('Acknowledge the quarantine and resume cloud saving?\n\nThe next save will overwrite the cloud books with the cleaned books (quarantined records stay only in the local backup). Cancel keeps saving paused.')) {
-      window.mmQuarantineHold = false;
-      updateQuarantineBtn();
+      setQuarantineHold(false); // clears the shared/persisted hold for every tab
       toast('Quarantine acknowledged. Cloud saving resumed; local backup kept on this device.', 'info');
       if (typeof window.pushToCloud === 'function') window.pushToCloud();
     }
@@ -278,6 +348,33 @@
   }
   const otherLiveDirty = uid => readAllPersistedDirty(uid || enteredUid)
     .filter(r => isLiveTab(uid || enteredUid, r.tab));
+  // Cycle-2 H2: a dirty flag/backup RECOVERED at enter from a dead
+  // tab/session (chosen by arbitration, mismatch-flagged, or already
+  // equal to the cloud) must be cleared BY ITS OWN KEY once resolved —
+  // successful push, clean adopt, or conflict resolution. Leaving it
+  // meant the next reload resurrected its stale backup/base behind
+  // the cloud. A flag belonging to a LIVE other tab is never cleared
+  // here; that tab owns it.
+  let recoveredDirty = []; // [{key, tab, fp}]
+  function registerRecoveredDirty(rec) {
+    if (!rec || !rec.key || rec.tab === me) return;
+    if (!recoveredDirty.some(r => r.key === rec.key))
+      recoveredDirty.push({ key: rec.key, tab: rec.tab || '', fp: rec.fp || '' });
+  }
+  function clearRecoveredDirty() {
+    if (!enteredUid || !recoveredDirty.length) return;
+    try {
+      const live = new Set(readAllPersistedDirty(enteredUid)
+        .filter(r => isLiveTab(enteredUid, r.tab)).map(r => r.tab));
+      const { clear, keep } = mmRecoveredToClear(recoveredDirty, live);
+      clear.forEach(r => {
+        localStorage.removeItem(r.key);
+        if (r.tab) localStorage.removeItem('mm_dirty_doc' + sufFor(enteredUid) + '@' + r.tab);
+      });
+      recoveredDirty = keep;
+      if (clear.length) broadcast({ type: 'clean' });
+    } catch (e) {}
+  }
   function clearPersistedDirty(onlyFp) {
     if (!enteredUid) return;
     try {
@@ -287,6 +384,12 @@
         localStorage.removeItem(r.key);
         localStorage.removeItem(dirtyDocKeyFor(enteredUid));
       });
+      // No onlyFp = clean adopt / conflict reload: the recovered
+      // state is resolved too. With onlyFp, callers that committed a
+      // push call clearRecoveredDirty() explicitly (the recovered
+      // content is an ancestor of the committed doc even if the user
+      // edited further before pushing).
+      if (!onlyFp) clearRecoveredDirty();
       broadcast({ type: 'clean' });
     } catch (e) {}
   }
@@ -295,6 +398,7 @@
   let mirrorChain = Promise.resolve(), lastMirrorAt = 0;
   const mirror = (sourceDoc, version) => {
     const run = async () => {
+      if (quarantineHeld()) return false; // never mirror sanitized books over quarantined records
       if (!(token && Date.now() < tokenExp)) return false;
       if (!auth || !auth.currentUser) return false;
       const wait = 1100 - (Date.now() - lastMirrorAt);
@@ -328,21 +432,28 @@
   // token for anyone (incl. the owner), so an old QR photo can never
   // revive with spoofed or extended numbers.
   async function revokeToken(t) {
-    if (!t || !auth || !auth.currentUser) return;
+    if (!t || !/^[a-z0-9]{24}$/.test(t) || !auth || !auth.currentUser) return;
     try {
-      await db.ref('sharedTombstones/' + t).set({ owner: auth.currentUser.uid, at: SV(), expiresAt: tokenExp || Date.now() });
+      // expiresAt is copied from the shared node itself (rules require
+      // equality), never from the device clock / local tokenExp guess.
+      let exp = null;
+      try { const cur = (await db.ref('shared/' + t).once('value')).val(); if (cur && typeof cur.expiresAt === 'number') exp = cur.expiresAt; } catch (e) {}
+      const rec = { owner: auth.currentUser.uid, at: SV() };
+      if (exp !== null) rec.expiresAt = exp;
+      await db.ref('sharedTombstones/' + t).set(rec);
     } catch (e) { /* already tombstoned / node gone: delete below still runs */ }
     try { await db.ref('shared/' + t).remove(); } catch (e) {}
   }
-  window.mmRevokeShared = async () => { const t = token; token = ''; tokenExp = 0; clearTimeout(tokenTimer); await revokeToken(t); };
+  window.mmRevokeShared = async () => { const t = token; token = ''; tokenExp = 0; window.mmSharedExpiresAt = 0; clearTimeout(tokenTimer); await revokeToken(t); };
   let qrChain = Promise.resolve();
   if (typeof encodeQrSnapshot === 'function') window.encodeQrSnapshot = () => {
     const run = async () => {
+      if (quarantineHeld()) { holdToast(); return ''; } // no QR of sanitized books while held
       // Reuse the live token: reopening the dialog / editing / typing in
       // the URL field updates the SAME shared node, scanned phones stay.
       if (token && Date.now() < tokenExp) {
         const ok = await mirror();
-        if (ok) { window.mmSharedOwner = auth.currentUser.uid; return token; }
+        if (ok) { window.mmSharedOwner = auth.currentUser.uid; window.mmSharedExpiresAt = tokenExp; return token; }
         return ''; // mirror failed: do not hand out a stale QR, keep token for retry
       }
       const old = token;
@@ -365,7 +476,8 @@
       }
       if (old && old !== t) revokeToken(old);
       window.mmSharedOwner = auth.currentUser.uid;
-      auditWrite('qr-create', baseVersion);
+      window.mmSharedExpiresAt = tokenExp;
+      auditWrite('qr-create', baseVersion, t);
       return t;
     };
     const p = qrChain.then(run, run); // serialize regeneration races
@@ -430,59 +542,308 @@
     };
   }
 
-  /* ===== History snapshots + append-only audit (round-3) =====
-     Every committed save writes a full snapshot (history/<id>) + meta
-     (historyMeta/<id>) + an audit record (audit/<id>: who/when/action/
-     version) in one multi-path update. Rules: history/meta create-only
-     for members, delete admin/owner-only (prune to last 20); audit
-     create-only own-uid, NO update/delete for anyone, admin/owner read.
-     A destructive member write is therefore always recoverable by the
-     admin restoring the previous snapshot as a new version. */
+  /* ===== History snapshots + append-only audit (round-3, cycle-1) =====
+     Deterministic ids: history/<key>, historyMeta/<key>, audit/<key>
+     where key is the committed doc's versionKey ('v<version>', or
+     'legacy' for a pre-versionKey doc being migrated). Rules bind
+     each record to the CURRENT committed data node (version/by/
+     updatedAt must match it, id must equal its versionKey), so a
+     member cannot forge/spam snapshots or audit rows: one slot per
+     committed version, create-only. Rules also require the previous
+     version's history+meta+audit to exist before data can be
+     overwritten (snapshot-before-replace, incl. raw REST writes).
+     Content itself cannot be compared in RTDB rules (no subtree
+     equality / no numChildren), so meta carries counts + content
+     fingerprint and the panel/restore verify meta against the
+     snapshot content and warn on mismatch. */
   const histBase = () => ED === 'company' ? 'company' : 'users/' + enteredUid;
   const canRestore = () => ED !== 'company' || myRole === 'admin';
+  // --- pure helpers (extracted by simulations; keep marker lines) ---
+  // MM-PURE-BEGIN
+  const mmKeyForVersion = v => 'v' + Math.max(0, Math.floor(Number(v) || 0));
+  const mmDocKey = d => (d && typeof d.versionKey === 'string' && /^v[0-9]{1,10}$/.test(d.versionKey))
+    ? d.versionKey : 'legacy';
+  const mmAuditId = (action, version, detail) => {
+    if (action === 'qr-create') return 'qr-' + detail;
+    if (action === 'invite-rotate') return 'invite-' + detail;
+    if (action === 'member-remove') return 'member-remove-' + detail;
+    return mmKeyForVersion(version);
+  };
+  const mmHoldBlocks = held => !!held;
+  // Cycle-3: rules allow history/meta/audit CREATE for a save slot
+  // only to the committed doc's author or the company admin (the
+  // owner in multi) — legacy slot included. A member can therefore
+  // no longer squat another author's slot with bound-but-fake
+  // content; if the author never snapshotted, saving pauses until
+  // the author or admin does (admin: History Clear + re-snapshot).
+  const mmCanSnapshotSlot = (uid, dataBy, isAdminOrOwner) =>
+    !!uid && (uid === dataBy || !!isAdminOrOwner);
+  // Cycle-3 permission-retry: after a PERMISSION_DENIED transaction,
+  // retry ONLY when the previous version's snapshot is confirmed in
+  // place (or there was no doc at base to snapshot). A failed
+  // ensureSnapshot means snapshot-held — never blind-retry the
+  // transaction into the same rules denial.
+  const mmPermissionRetryOutcome = (snapshotAttempted, snapshotOk) =>
+    (!snapshotAttempted || snapshotOk) ? 'retry' : 'snapshot-held';
+  // Cycle-3 panel probe of the current (or legacy) slot:
+  // probe = {history, meta, audit, metaMatches, verified} existence
+  // + content checks. Recovery (Clear + re-snapshot) is offered when
+  // the slot was never snapshotted, meta is missing, any part is
+  // missing, or content does not match the current books (squatted).
+  const mmCurrentSlotRecovery = probe => {
+    const p = probe || {};
+    if (!p.history && !p.meta && !p.audit)
+      return { needs: true, reason: 'never snapshotted (no history, meta or audit)' };
+    const missing = [!p.history && 'history', !p.meta && 'meta', !p.audit && 'audit'].filter(Boolean);
+    if (missing.length)
+      return { needs: true, reason: 'incomplete/squatted slot — missing ' + missing.join(', ') +
+        (p.meta ? '' : ' (meta missing, so the snapshot cannot be verified)') };
+    if (!p.metaMatches || !p.verified)
+      return { needs: true, reason: 'slot content does not match the current books (squatted/forged or stale)' };
+    return { needs: false, reason: '' };
+  };
+  // Cycle-2 H1/H4: a v<digits> slot whose stored version does not
+  // match its id is provably poisoned/forged (a legitimate slot always
+  // has id === 'v'+version; rules now bind data.versionKey the same
+  // way). Only such slots (plus the current slot, admin/owner only)
+  // may be cleared in rules — never a legitimate backup/audit row.
+  const mmSlotMismatched = (id, version) =>
+    /^v[0-9]{1,10}$/.test(String(id || '')) &&
+    typeof version === 'number' && isFinite(version) &&
+    id !== mmKeyForVersion(version);
+  // snapshotBy (who wrote the snapshot) vs by (who authored the
+  // committed doc): they legitimately differ when the NEXT saver
+  // snapshots the previous version, so this is a shown warning to
+  // eyeball, not a verification failure.
+  const mmSnapshotByNote = meta => {
+    if (!meta || typeof meta !== 'object') return '';
+    if (!meta.snapshotBy) return 'snapshotBy missing (pre-cycle-1 slot)';
+    if (meta.by && meta.snapshotBy !== meta.by)
+      return 'snapshotBy ' + meta.snapshotBy + ' != author ' + meta.by +
+        ' (snapshot written by someone other than the author — check before restoring)';
+    return '';
+  };
+  // Cycle-2 H2: which recovered dirty records may be cleared now.
+  // liveTabs = Set/array of tab ids with a live presence heartbeat;
+  // their flags/backups are kept untouched.
+  const mmRecoveredToClear = (recovered, liveTabs) => {
+    const live = liveTabs instanceof Set ? liveTabs : new Set(liveTabs || []);
+    const clear = [], keep = [];
+    (recovered || []).forEach(r => { (r.tab && live.has(r.tab) ? keep : clear).push(r); });
+    return { clear, keep };
+  };
+  // Cycle-2 H5: member removal order is rotate FIRST, then remove,
+  // then audit — the removed member never keeps a working invite
+  // code, and a failed rotation aborts before anyone is removed.
+  // ops = {rotate, remove, audit, auditRotate?} async fns.
+  // Returns {ok, stage, rotateOk, removed, audited, error} so the UI
+  // can report partial failure exactly as it happened.
+  const mmRemoveMemberFlow = async ops => {
+    try { await ops.rotate(); }
+    catch (e) { return { ok: false, stage: 'rotate', rotateOk: false, removed: false, audited: false, error: e }; }
+    let rotateAudited = true;
+    if (ops.auditRotate) { try { rotateAudited = !!(await ops.auditRotate()); } catch (e) { rotateAudited = false; } }
+    try { await ops.remove(); }
+    catch (e) { return { ok: false, stage: 'remove', rotateOk: true, rotateAudited, removed: false, audited: false, error: e }; }
+    let audited = true;
+    try { audited = !!(await ops.audit()); } catch (e) { audited = false; }
+    return { ok: true, stage: 'done', rotateOk: true, rotateAudited, removed: true, audited };
+  };
+  // Verify meta against snapshot content. fpOf = fingerprint function.
+  const mmVerifyMeta = (id, meta, snap, fpOf) => {
+    const bad = [];
+    if (!meta || typeof meta !== 'object') return ['meta missing'];
+    if (!snap || typeof snap !== 'object') return ['snapshot missing'];
+    if (id !== 'legacy' && id !== mmKeyForVersion(meta.version) && id !== snap.versionKey)
+      bad.push('id does not match version (legacy/unverified slot)');
+    if (meta.version !== snap.version) bad.push('meta version ' + meta.version + ' != snapshot version ' + snap.version);
+    if (meta.by !== snap.by) bad.push('meta author != snapshot author');
+    if (meta.updatedAt != null && meta.updatedAt !== snap.updatedAt) bad.push('meta updatedAt != snapshot updatedAt');
+    const acc = Array.isArray(snap.accounts) ? snap.accounts.length
+      : (snap.accounts && typeof snap.accounts === 'object' ? Object.keys(snap.accounts).length : 0);
+    const ent = snap.entriesEmpty ? 0 : (Array.isArray(snap.entries) ? snap.entries.length
+      : (snap.entries && typeof snap.entries === 'object' ? Object.keys(snap.entries).length : 0));
+    if (meta.accounts !== acc) bad.push('meta accounts ' + meta.accounts + ' != snapshot accounts ' + acc);
+    if (meta.entries !== ent) bad.push('meta entries ' + meta.entries + ' != snapshot entries ' + ent);
+    if (meta.fp && fpOf && meta.fp !== fpOf(snap)) bad.push('meta fingerprint != snapshot content fingerprint');
+    if (!meta.fp) bad.push('meta has no content fingerprint (pre-cycle-1 snapshot)');
+    return bad;
+  };
+  // Prune selection: rows = [{id, meta, verified}] newest first.
+  // Keep newest 20 VERIFIED, the current version, the snapshot right
+  // before any destructive save in the window, legacy, and every
+  // unverified pair (never let a fake meta push real snapshots out).
+  const mmPruneIds = (rows, currentVersion) => {
+    const destructive = new Set(['clear-all', 'reset-sample', 'force-overwrite', 'restore']);
+    const protect = new Set();
+    rows.forEach(r => {
+      if (r.id === 'legacy') protect.add(r.id);
+      if (r.meta && r.meta.version === currentVersion) protect.add(r.id);
+      if (r.meta && destructive.has(r.meta.action)) {
+        rows.forEach(o => { if (o.meta && o.meta.version === r.meta.version - 1) protect.add(o.id); });
+      }
+    });
+    let keptVerified = 0;
+    const out = [];
+    rows.forEach(r => {
+      if (!r.verified || protect.has(r.id)) { if (r.verified) keptVerified++; return; }
+      if (keptVerified < 20) { keptVerified++; return; }
+      if (r.meta && typeof r.meta.version === 'number' && r.meta.version <= currentVersion - 20) out.push(r.id);
+    });
+    return out.slice(0, 20);
+  };
+  // MM-PURE-END
+  function setAuditAction(action) {
+    auditAction = action || 'save';
+    try { auditActionFp = fpHash(cleanDoc()); } catch (e) { auditActionFp = null; }
+    window.mmAuditAction = null;
+  }
   function auditWrite(action, version, detail) {
     if (isDash || !enteredUid || !auth || !auth.currentUser) return Promise.resolve(false);
-    const id = db.ref(histBase() + '/audit').push().key;
-    const rec = { action, by: auth.currentUser.uid, at: SV(), version: version || 0 };
+    const v = Math.max(0, Math.floor(Number(version) || 0)); // baseVersion can be -1 (both-changed): never write version -1
+    const id = mmAuditId(action, v, detail);
+    if (!/^[A-Za-z0-9_-]{1,160}$/.test(id)) return Promise.resolve(false);
+    const rec = { action, by: auth.currentUser.uid, at: SV(), version: v };
     if (detail) rec.detail = String(detail).slice(0, 200);
+    // Deterministic id: a repeat of the same action/token/uid collides
+    // create-only instead of spamming the audit log.
     return db.ref(histBase() + '/audit/' + id).set(rec).then(() => true).catch(() => false);
   }
-  async function writeHistoryAudit(committed, action) {
-    if (isDash || !enteredUid || !auth || !auth.currentUser) return;
+  // Write history+meta+audit for a committed doc. Returns true only
+  // when the snapshot slot is in place (multi-path success, or meta
+  // read-back matches this doc after individual retries — members may
+  // read meta; history/audit stay admin-read in company edition).
+  async function ensureSnapshot(committed, action) {
+    if (isDash || !enteredUid || !auth || !auth.currentUser || !committed) return false;
+    const base = histBase();
+    const key = mmDocKey(committed);
+    const meta = {
+      version: verOf(committed), by: committed.by, at: SV(), action: action || 'save',
+      updatedAt: committed.updatedAt, snapshotBy: auth.currentUser.uid,
+      fp: fpHash(committed),
+      accounts: arr(committed.accounts).length,
+      entries: committed.entriesEmpty ? 0 : arr(committed.entries).length };
+    const hist = { ...committed, version: verOf(committed), savedAt: SV() }; // legacy v0 stays 0
+    if (key === 'legacy') delete hist.versionKey;
+    const audit = { action: action || 'save', by: committed.by, at: SV(),
+      version: verOf(committed), snapshotBy: auth.currentUser.uid };
+    const updates = {};
+    updates[base + '/history/' + key] = hist;
+    updates[base + '/historyMeta/' + key] = meta;
+    updates[base + '/audit/' + key] = audit;
+    try { await db.ref().update(updates); return true; }
+    catch (e) { /* one slot may already exist: retry individually below */ }
+    const results = await Promise.all([
+      db.ref(base + '/history/' + key).set(hist).then(() => true).catch(() => false),
+      db.ref(base + '/historyMeta/' + key).set(meta).then(() => true).catch(() => false),
+      db.ref(base + '/audit/' + key).set(audit).then(() => true).catch(() => false)
+    ]);
+    if (results.every(Boolean)) return true;
     try {
-      const base = histBase();
-      const hid = db.ref(base + '/history').push().key;
-      const aid = db.ref(base + '/audit').push().key;
-      const updates = {};
-      updates[base + '/history/' + hid] = { ...committed, savedAt: SV() };
-      updates[base + '/historyMeta/' + hid] = {
-        version: committed.version, by: auth.currentUser.uid, at: SV(), action,
-        accounts: arr(committed.accounts).length,
-        entries: committed.entriesEmpty ? 0 : arr(committed.entries).length };
-      updates[base + '/audit/' + aid] = { action, by: auth.currentUser.uid, at: SV(), version: committed.version };
-      await db.ref().update(updates);
-      if (canRestore()) pruneHistory(committed.version);
-    } catch (e) {
-      console.error('Money Mind history/audit write failed', e);
-      toast('Your books saved, but the backup snapshot/audit record failed to write. Tell the admin before making destructive changes.', 'error');
+      const existing = (await db.ref(base + '/historyMeta/' + key).once('value')).val();
+      // Meta matching this exact doc (incl. fingerprint) means the
+      // slot was already snapshotted; a squatted/mismatched meta is
+      // fail-closed (dirty stays, admin must clear the slot).
+      if (!(existing && existing.version === meta.version && existing.by === meta.by &&
+        existing.updatedAt === meta.updatedAt && existing.fp === meta.fp &&
+        existing.accounts === meta.accounts && existing.entries === meta.entries)) return false;
+      // Cycle-2 H4: meta alone is not enough where the history
+      // CONTENT is readable (owner in multi, admin in company): a
+      // squatter could leave honest meta over fake history. Verify
+      // content against meta (counts/fingerprint/version/by). Where
+      // history is not readable (company member), meta-match lets
+      // saving proceed instead of deadlocking on the admin; the
+      // panel/restore verification still catches fake content.
+      let hist = null, histReadable = true;
+      try { hist = (await db.ref(base + '/history/' + key).once('value')).val(); }
+      catch (e) { histReadable = false; }
+      if (histReadable) {
+        if (!hist) return false;
+        if (mmVerifyMeta(key, existing, hist, fpHash).length) return false;
+      }
+      // Same for the audit row where readable: it must belong to this
+      // version/author and to the same snapshotter as the meta.
+      let auditRow = null, auditReadable = true;
+      try { auditRow = (await db.ref(base + '/audit/' + key).once('value')).val(); }
+      catch (e) { auditReadable = false; }
+      if (auditReadable) {
+        if (!auditRow) return false;
+        if (auditRow.version !== meta.version || auditRow.by !== meta.by) return false;
+        if (auditRow.snapshotBy && existing.snapshotBy &&
+            auditRow.snapshotBy !== existing.snapshotBy) return false;
+      }
+      return true;
+    } catch (e) { return false; }
+  }
+  // Cycle-2 H1/H4 admin/owner recovery: clear a poisoned slot
+  // (history + meta + audit, in that order — the audit delete rule
+  // opens once the meta is gone or inconsistent) and optionally
+  // re-snapshot the current committed doc into the freed slot.
+  // Rules only allow this for the current slot or a provably
+  // mismatched slot, admin (company) / owner (multi) only, so this
+  // cannot delete a legitimate backup or forge a new one: the
+  // re-snapshot is bound by rules to the current data node.
+  // Returns {cleared:[paths], failed:[{path,error}], resnapshotted}.
+  async function clearSnapshotSlot(id, resnapshotDoc, action) {
+    const base = histBase();
+    const cleared = [], failed = [];
+    for (const kind of ['history', 'historyMeta', 'audit']) {
+      let exists = true;
+      try { exists = (await db.ref(base + '/' + kind + '/' + id).once('value')).exists(); }
+      catch (e) { exists = true; } // unreadable: still attempt the delete
+      if (!exists) { cleared.push(kind + ' (already absent)'); continue; }
+      try { await db.ref(base + '/' + kind + '/' + id).remove(); cleared.push(kind); }
+      catch (e) { failed.push({ path: kind + '/' + id, error: (e && e.message) || String(e) }); }
     }
+    let resnapshotted = false;
+    if (resnapshotDoc && !failed.some(f => f.path.startsWith('history'))) {
+      resnapshotted = await ensureSnapshot(resnapshotDoc, action || 'save');
+    }
+    return { cleared, failed, resnapshotted };
   }
   async function pruneHistory(currentVersion) {
     try {
       const base = histBase();
-      const meta = (await db.ref(base + '/historyMeta').once('value')).val() || {};
-      const rows = Object.entries(meta).sort((a, b) => (b[1].version || 0) - (a[1].version || 0));
+      // Bounded read: newest 60 meta rows, never the whole node.
+      const meta = (await db.ref(base + '/historyMeta').orderByChild('version').limitToLast(60).once('value')).val() || {};
+      const rows = Object.entries(meta)
+        .map(([id, m]) => ({ id, meta: m, verified: false }))
+        .sort((a, b) => ((b.meta && b.meta.version) || 0) - ((a.meta && a.meta.version) || 0));
+      // Verify pairs newest-first until 20 verified are known kept;
+      // only verified pairs beyond that (and unprotected) may go.
+      let verifiedKept = 0;
+      for (const r of rows) {
+        if (verifiedKept >= 20 && r.meta && r.meta.version > currentVersion - 20) continue;
+        try {
+          const snap = (await db.ref(base + '/history/' + r.id).once('value')).val();
+          r.verified = mmVerifyMeta(r.id, r.meta, snap, fpHash).length === 0;
+        } catch (e) { r.verified = false; }
+        if (r.verified) verifiedKept++;
+      }
+      const ids = mmPruneIds(rows, currentVersion);
+      if (!ids.length) return;
       const updates = {};
-      rows.slice(20).forEach(([id]) => { updates[base + '/history/' + id] = null; updates[base + '/historyMeta/' + id] = null; });
-      if (Object.keys(updates).length) await db.ref().update(updates);
+      ids.forEach(id => { updates[base + '/history/' + id] = null; updates[base + '/historyMeta/' + id] = null; });
+      await db.ref().update(updates);
     } catch (e) { /* prune is best-effort; snapshots remain */ }
   }
-  async function restoreSnapshot(id, version) {
+  async function restoreSnapshot(id, version, meta) {
     if (!canRestore()) { toast('Only the admin can restore a backup snapshot.', 'error'); return; }
-    if (!confirm('Restore the backup snapshot of version ' + version + '?\n\nIt becomes the current books and saves as a NEW version (the current books stay in history, so this is reversible).')) return;
     try {
       const snap = (await db.ref(histBase() + '/history/' + id).once('value')).val();
       if (!snap) { toast('That snapshot no longer exists.', 'error'); return; }
+      const problems = mmVerifyMeta(id, meta, snap, fpHash);
+      const byNote = mmSnapshotByNote(meta);
+      const warn = (problems.length
+        ? '\n\nWARNING — this snapshot does not verify against its metadata:\n- ' + problems.join('\n- ') +
+          '\nIt may be forged, damaged, or from before snapshot verification existed. Restoring it could load wrong books.'
+        : '') + (byNote ? '\n\nNote: ' + byNote + '.' : '') +
+        ((window.mmDirty || pushPending || snapshotPending)
+          ? '\n\nWARNING — you have UNSAVED local edits right now. Restoring replaces them locally; save first if you want to keep them.'
+          : '');
+      if (!confirm('Restore the backup snapshot of version ' + version + '?' + warn +
+        '\n\nIt becomes the current books and saves as a NEW version (the current books stay in history, so this is reversible).' +
+        (problems.length ? '\n\nOK = Restore anyway despite the warning. Cancel = Do not restore.' : ''))) return;
       if (!adopt(snap)) { toast('That snapshot was empty or invalid and was NOT restored.', 'error'); return; }
       persistLocalCache();
       if (typeof applyCompanyInfoToUI === 'function') applyCompanyInfoToUI();
@@ -490,8 +851,12 @@
       if (typeof refreshAllViews === 'function') refreshAllViews();
       if (typeof window.mmRebuildJournal === 'function') window.mmRebuildJournal();
       window.mmDirty = true;
-      auditAction = 'restore';
+      setAuditAction('restore');
       persistDirty();
+      if (quarantineHeld()) {
+        toast('Snapshot v' + version + ' restored locally, but it contained quarantined records: cloud saving is held until you export/acknowledge via the Quarantine button.', 'error');
+        return;
+      }
       toast('Snapshot v' + version + ' restored locally — saving it as a new version…', 'info');
       flushPush();
     } catch (e) { toast('Restore failed: ' + ((e && e.message) || e), 'error'); }
@@ -516,6 +881,7 @@
       localStorage.removeItem('mm_last_save@' + ed + '@' + uid);
       localStorage.removeItem('mm_base_version@' + ed + '@' + uid);
       localStorage.removeItem('mm_quarantine@' + ed + '@' + uid);
+      localStorage.removeItem('mm_quarantine_hold@' + ed + '@' + uid);
       localStorage.removeItem('mm_role@' + ed + '@' + uid);
     });
     // Per-tab dirty/backup/presence keys (any tab, both editions).
@@ -529,6 +895,11 @@
 
   // History panel (admin in company, owner in multi): snapshot list with
   // restore + recent audit records. All text via textContent.
+  // Cycle-2: each row shows author vs snapshotBy (mismatch = warning
+  // note), provably mismatched/poisoned slots and the current slot get
+  // a Clear (+ re-snapshot for current) recovery button, and a
+  // squatted NEXT-version slot (which would brick the next save) is
+  // surfaced even if it has no meta row.
   let historyOpen = false;
   async function toggleHistoryPanel() {
     let panel = $('mm-history');
@@ -541,22 +912,137 @@
     historyOpen = !historyOpen;
     panel.style.display = historyOpen ? 'block' : 'none';
     if (!historyOpen) return;
+    await loadHistoryPanel(panel);
+  }
+  async function loadHistoryPanel(panel) {
     panel.textContent = 'Loading history…';
     try {
       const base = histBase();
-      const [metaSnap, auditSnap] = await Promise.all([
-        db.ref(base + '/historyMeta').once('value'),
-        db.ref(base + '/audit').orderByChild('at').limitToLast(20).once('value').catch(() => null)
+      const [metaSnap, auditSnap, dataSnap] = await Promise.all([
+        db.ref(base + '/historyMeta').orderByChild('version').limitToLast(50).once('value'),
+        db.ref(base + '/audit').orderByChild('at').limitToLast(20).once('value').catch(() => null),
+        db.ref(base + '/data').once('value').catch(() => null)
       ]);
       const meta = metaSnap.val() || {};
+      const currentDoc = dataSnap ? dataSnap.val() : null;
+      const currentKey = currentDoc ? mmDocKey(currentDoc) : '';
       const rows = Object.entries(meta).sort((a, b) => (b[1].version || 0) - (a[1].version || 0));
       panel.textContent = '';
       const title = document.createElement('strong');
-      title.textContent = 'Backup snapshots (last ' + rows.length + ')';
+      title.textContent = 'Backup snapshots (newest ' + rows.length + ', verified on restore)';
       panel.appendChild(title);
+      const mkBtn = (label, fn) => {
+        const b = document.createElement('button');
+        b.textContent = label;
+        b.style.cssText = 'background:#fff;color:#064e3b;border:0;border-radius:999px;padding:4px 12px;font-weight:700;cursor:pointer;white-space:nowrap';
+        b.onclick = fn;
+        return b;
+      };
+      const runClear = async (id, resnapshotDoc, action) => {
+        const what = resnapshotDoc
+          ? 'Clear the snapshot slot ' + id + ' (history + meta + audit) and re-snapshot the current books (v' +
+            verOf(resnapshotDoc) + ') into it?\n\nUse this when the slot was squatted/forged or saving is paused on it. The current books themselves are not changed.'
+          : 'Clear the poisoned snapshot slot ' + id + ' (history + meta + audit)?\n\nIts stored version does not match its slot id, so it cannot be a legitimate snapshot; leaving it can block saving.';
+        if (!confirm(what)) return;
+        const r = await clearSnapshotSlot(id, resnapshotDoc, action);
+        if (r.failed.length)
+          toast('Slot ' + id + ': cleared ' + (r.cleared.join(', ') || 'nothing') +
+            '; FAILED: ' + r.failed.map(f => f.path + ' (' + f.error + ')').join('; ') +
+            (resnapshotDoc ? (r.resnapshotted ? '; re-snapshot landed.' : '; re-snapshot did NOT land — saving stays paused until it does.') : ''),
+            'error');
+        else
+          toast('Slot ' + id + ' cleared' + (resnapshotDoc
+            ? (r.resnapshotted ? ' and re-snapshotted from the current books.' : ' but re-snapshot FAILED — saving stays paused; reopen History and retry.')
+            : '. Saving should no longer be blocked by it.'), r.resnapshotted || !resnapshotDoc ? 'info' : 'error');
+        if (historyOpen) loadHistoryPanel(panel);
+      };
+      // Cycle-3: probe the CURRENT slot (which is 'legacy' for a
+      // pre-versionKey doc) — history/meta/audit existence plus
+      // content match. A squatted slot with no meta row, a missing
+      // meta, or a never-snapshotted current version has no meta row
+      // below, so without this probe there was no recovery button.
+      // Clear + re-snapshot is admin/owner-only in rules and the
+      // re-snapshot create is author/admin-bound, so this cannot
+      // forge a snapshot of anything but the current books.
+      let currentRecoveryShown = false;
+      if (currentDoc) {
+        const probeVal = async (kind, id) => {
+          try { return (await db.ref(base + '/' + kind + '/' + id).once('value')).val(); }
+          catch (e) { return null; }
+        };
+        const [curHist, curMeta, curAudit] = await Promise.all([
+          probeVal('history', currentKey), probeVal('historyMeta', currentKey), probeVal('audit', currentKey)]);
+        const metaMatches = !!(curMeta && curMeta.version === verOf(currentDoc) &&
+          curMeta.by === currentDoc.by && curMeta.updatedAt === currentDoc.updatedAt &&
+          curMeta.fp === fpHash(currentDoc) &&
+          curMeta.accounts === arr(currentDoc.accounts).length &&
+          curMeta.entries === (currentDoc.entriesEmpty ? 0 : arr(currentDoc.entries).length));
+        const verified = !!(curMeta && curHist && curAudit &&
+          mmVerifyMeta(currentKey, curMeta, curHist, fpHash).length === 0 &&
+          curAudit.version === verOf(currentDoc) && curAudit.by === currentDoc.by &&
+          (!curAudit.snapshotBy || !curMeta.snapshotBy || curAudit.snapshotBy === curMeta.snapshotBy));
+        const rec = mmCurrentSlotRecovery({ history: !!curHist, meta: !!curMeta,
+          audit: !!curAudit, metaMatches, verified });
+        if (rec.needs) {
+          currentRecoveryShown = true;
+          const warnRow = document.createElement('div');
+          warnRow.style.cssText = 'display:flex;align-items:center;gap:8px;margin-top:8px;color:#fca5a5';
+          const wt = document.createElement('span');
+          wt.style.cssText = 'flex:1;word-break:break-all';
+          wt.textContent = 'WARNING: current slot ' + currentKey + ' (v' + verOf(currentDoc) +
+            ', author ' + (currentDoc.by || '?') + ') is ' + rec.reason +
+            ' — saving stays paused before the next overwrite until the author or admin snapshots it.';
+          warnRow.appendChild(wt);
+          warnRow.appendChild(mkBtn('Clear + re-snapshot',
+            () => runClear(currentKey, currentDoc, (curMeta && curMeta.action) || 'save')));
+          panel.appendChild(warnRow);
+        }
+        // Legacy slot when it is not the current one: a partial
+        // legacy slot is a pre-versionKey remnant/squat. It does not
+        // block current saves and rules only let it be cleared while
+        // it is current (or pruned by age), so report, do not offer
+        // a button that would be denied.
+        if (currentKey !== 'legacy') {
+          const [legHist, legMeta, legAudit] = await Promise.all([
+            probeVal('history', 'legacy'), probeVal('historyMeta', 'legacy'), probeVal('audit', 'legacy')]);
+          const legParts = [legHist && 'history', legMeta && 'meta', legAudit && 'audit'].filter(Boolean);
+          if (legParts.length && legParts.length < 3) {
+            const d = document.createElement('div');
+            d.style.cssText = 'margin-top:8px;color:#fcd34d;word-break:break-all';
+            d.textContent = 'Note: legacy slot is incomplete (' + legParts.join(', ') +
+              ' present) — a pre-versionKey remnant. It does not block saving the current books.';
+            panel.appendChild(d);
+          }
+        }
+      }
+      // Squatted next-version slot: no legitimate snapshot can exist
+      // for a version that has not committed yet, and rules refuse
+      // the next save while history/audit occupy that slot.
+      if (currentDoc) {
+        const nextKey = mmKeyForVersion(verOf(currentDoc) + 1);
+        const probe = async kind => {
+          try { return (await db.ref(base + '/' + kind + '/' + nextKey).once('value')).exists(); }
+          catch (e) { return false; }
+        };
+        const [hNext, mNext, aNext] = await Promise.all([probe('history'), probe('historyMeta'), probe('audit')]);
+        if (hNext || mNext || aNext) {
+          const warnRow = document.createElement('div');
+          warnRow.style.cssText = 'display:flex;align-items:center;gap:8px;margin-top:8px;color:#fca5a5';
+          const wt = document.createElement('span');
+          wt.style.cssText = 'flex:1;word-break:break-all';
+          wt.textContent = 'WARNING: slot ' + nextKey + ' (next version, not yet saved) is already occupied (' +
+            [hNext && 'history', mNext && 'meta', aNext && 'audit'].filter(Boolean).join(', ') +
+            ') — poisoned/squatted; the next save will be refused until it is cleared.';
+          warnRow.appendChild(wt);
+          warnRow.appendChild(mkBtn('Clear slot', () => runClear(nextKey, null)));
+          panel.appendChild(warnRow);
+        }
+      }
       if (!rows.length) {
         const d = document.createElement('div');
-        d.textContent = 'No snapshots yet — one is written on every cloud save from now on.';
+        d.textContent = currentRecoveryShown
+          ? 'No snapshot meta rows yet — use Clear + re-snapshot above for the current books.'
+          : 'No snapshots yet — one is written on every cloud save from now on.';
         panel.appendChild(d);
       }
       rows.forEach(([id, m]) => {
@@ -564,14 +1050,19 @@
         row.style.cssText = 'display:flex;align-items:center;gap:8px;margin-top:8px';
         const who = document.createElement('span');
         who.style.cssText = 'flex:1;word-break:break-all';
+        const mismatched = mmSlotMismatched(id, m.version);
+        const byNote = mmSnapshotByNote(m);
         who.textContent = 'v' + m.version + ' · ' + (m.action || 'save') + ' · ' +
-          (m.entries || 0) + ' entries' + (m.at ? ' · ' + new Date(m.at).toLocaleString() : '');
+          (m.entries || 0) + ' entries' + (m.at ? ' · ' + new Date(m.at).toLocaleString() : '') +
+          ' · author ' + (m.by || '?') + ' · snapshotBy ' + (m.snapshotBy || '?') +
+          (mismatched ? ' · POISONED slot ' + id + ' (version does not match slot) — clear it' : '') +
+          (byNote ? ' · ⚠ ' + byNote : '');
         row.appendChild(who);
-        const rb = document.createElement('button');
-        rb.textContent = 'Restore';
-        rb.style.cssText = 'background:#fff;color:#064e3b;border:0;border-radius:999px;padding:4px 12px;font-weight:700;cursor:pointer';
-        rb.onclick = () => restoreSnapshot(id, m.version);
-        row.appendChild(rb);
+        if (!mismatched) row.appendChild(mkBtn('Restore', () => restoreSnapshot(id, m.version, m)));
+        if (mismatched && id !== currentKey)
+          row.appendChild(mkBtn('Clear slot', () => runClear(id, null)));
+        if (id === currentKey && currentDoc && !currentRecoveryShown)
+          row.appendChild(mkBtn('Clear + re-snapshot', () => runClear(id, currentDoc, m.action || 'save')));
         panel.appendChild(row);
       });
       const audit = auditSnap ? (auditSnap.val() || {}) : {};
@@ -589,6 +1080,7 @@
         const d = document.createElement('div');
         d.style.cssText = 'margin-top:4px;word-break:break-all';
         d.textContent = (r.action || '?') + ' · v' + (r.version || 0) + ' · ' + (r.by || '') +
+          (r.snapshotBy && r.by && r.snapshotBy !== r.by ? ' · snapshotBy ' + r.snapshotBy + ' ⚠' : '') +
           (r.at ? ' · ' + new Date(r.at).toLocaleString() : '');
         panel.appendChild(d);
       });
@@ -674,7 +1166,8 @@
       nw.onclick = () => {
         if (confirm('Generate a new invite code? The old one stops working immediately. The new code expires in 7 days.'))
           db.ref('company/inviteCode').set({ code: newCode(), createdAt: SV() })
-            .then(() => auditWrite('invite-rotate', baseVersion))
+            .then(() => db.ref('company/inviteCode/createdAt').once('value'))
+            .then(snap => auditWrite('invite-rotate', baseVersion, String(snap.val() || '')))
             .catch(e => toast('Could not rotate invite code: ' + ((e && e.message) || e), 'error'));
       };
       // Member list + removal (admin only; rules allow admin to delete
@@ -707,13 +1200,31 @@
             const rm = document.createElement('button');
             rm.textContent = 'Remove';
             rm.style.cssText = 'background:#fff;color:#7f1d1d;border:0;border-radius:999px;padding:4px 12px;font-weight:700;cursor:pointer';
-            rm.onclick = () => {
-              if (!confirm('Remove ' + (m.email || uid) + ' from the company workspace? They lose access to the shared books immediately, and the invite code will be rotated so they cannot rejoin with the old code.')) return;
-              db.ref('company/members/' + uid).remove()
-                .then(() => db.ref('company/inviteCode').set({ code: newCode(), createdAt: SV() }))
-                .then(() => auditWrite('member-remove', baseVersion, uid))
-                .then(() => toast('Member removed and invite code rotated. Share the new code (bottom-right) with staff who still need to join.', 'info'))
-                .catch(e => toast('Member removal/invite rotation failed: ' + ((e && e.message) || e) + ' Check the member list and rotate the invite code manually.', 'error'));
+            rm.onclick = async () => {
+              if (!confirm('Remove ' + (m.email || uid) + ' from the company workspace? The invite code is rotated FIRST (so they cannot rejoin with the old code), then they are removed and lose access to the shared books.')) return;
+              rm.disabled = true;
+              // Cycle-2 H5: rotate -> remove -> audit, partial failure
+              // reported exactly (never claim removed/rotated falsely).
+              const r = await mmRemoveMemberFlow({
+                rotate: () => db.ref('company/inviteCode').set({ code: newCode(), createdAt: SV() }),
+                auditRotate: async () => {
+                  const snap = await db.ref('company/inviteCode/createdAt').once('value');
+                  return auditWrite('invite-rotate', baseVersion, String(snap.val() || ''));
+                },
+                remove: () => db.ref('company/members/' + uid).remove(),
+                audit: () => auditWrite('member-remove', baseVersion, uid)
+              });
+              rm.disabled = false;
+              if (r.stage === 'rotate')
+                toast('Invite rotation FAILED (' + ((r.error && r.error.message) || r.error) + '), so the member was NOT removed and the old code still works. Fix the connection and retry.', 'error');
+              else if (r.stage === 'remove')
+                toast('Invite code WAS rotated (share the new code, bottom-right), but removing the member FAILED (' +
+                  ((r.error && r.error.message) || r.error) + ') — they are STILL a member with access. Retry removal.', 'error');
+              else
+                toast('Member removed; invite code was rotated first. Share the new code (bottom-right) with staff who still need to join.' +
+                  (r.audited ? '' : ' WARNING: the member-remove audit record failed to write.') +
+                  (r.rotateAudited ? '' : ' The invite-rotate audit record also failed to write.'),
+                  r.audited && r.rotateAudited ? 'info' : 'error');
             };
             row.appendChild(rm);
           }
@@ -849,11 +1360,14 @@
     arr(raw.accounts).forEach(a => {
       if (!a || typeof a !== 'object' || !str(a.code, 32) || !str(a.name, 200) || seen.has(str(a.code, 32))) { dropped++; return; }
       seen.add(str(a.code, 32));
+      const fbCategory = ['Assets', 'Liabilities', 'Equity', 'Revenue', 'Expenses'].includes(a.category) ? a.category : 'Assets';
+      const fbStatement = (fbCategory === 'Revenue' || fbCategory === 'Expenses') ? 'Income Statement' : 'Balance Sheet';
+      if (a.statement !== fbStatement) dropped++; // derived from category, counted
       accs.push({ code: str(a.code, 32), name: str(a.name, 200),
-        category: ['Assets', 'Liabilities', 'Equity', 'Revenue', 'Expenses'].includes(a.category) ? a.category : 'Assets',
+        category: fbCategory,
         subCategory: str(a.subCategory, 80),
         normalBalance: a.normalBalance === 'Credit' ? 'Credit' : 'Debit',
-        statement: a.statement === 'Income Statement' ? 'Income Statement' : 'Balance Sheet' });
+        statement: fbStatement });
     });
     const ents = [];
     arr(raw.entries).forEach(en => {
@@ -911,8 +1425,9 @@
     const current = validateBook({ companyInfo: d.companyInfo, accounts: d.accounts, entries: d.entries });
     dropped += current.dropped || 0;
     if (!current.book) {
+      holdQuarantine(d, Math.max(dropped, 1), 'invalid cloud books');
       toast('The saved books were invalid and were NOT loaded (' + dropped +
-        ' bad record(s) quarantined). Your current books were kept.', 'error');
+        ' bad record(s) quarantined). Your current books were kept and cloud saving is held until you export/acknowledge.', 'error');
       return false;
     }
     // Empty-book guard: a doc with no accounts AND no entries never wipes
@@ -923,7 +1438,8 @@
         ((typeof accounts !== 'undefined' && accounts.length) ||
          (typeof entries !== 'undefined' && entries.length) ||
          (localCurrent && (arr(localCurrent.accounts).length || arr(localCurrent.entries).length)))) {
-      toast('The saved books were empty and were NOT loaded. Your current books were kept.', 'error');
+      holdQuarantine(d, Math.max(dropped, 1), 'empty cloud books');
+      toast('The saved books were empty and were NOT loaded. Your current books were kept and cloud saving is held until you export/acknowledge.', 'error');
       return false;
     }
     let newBooks = null;
@@ -1023,6 +1539,14 @@
       return false;
     }
     setBase(verOf(d), d.updatedAt || 0, d.by || '');
+    auditAction = 'save'; auditActionFp = null; window.mmAuditAction = null;
+    // A pending snapshot for an older version is stale once a newer
+    // doc is adopted: rules required that slot before the newer doc
+    // could commit, so it has landed (or been cleared/re-snapshotted
+    // by the admin). Keeping it would pause saving forever.
+    if (snapshotPending && verOf(d) > snapshotPending.version) snapshotPending = null;
+    if (!d.versionKey)
+      snapshotPending = { version: verOf(d), action: 'save', doc: d, fp: null };
     pendingRemote = null;
     refusedMemo = null;
     window.mmDirty = false; // clean adopt: local state now equals the cloud doc
@@ -1103,10 +1627,12 @@
       return 'kept';
     }
     const force = confirm('Force overwrite?\n\n' +
-      'OK = Overwrite the newer saved version with your local books. Their changes will be lost.\n' +
+      'OK = Overwrite the newer saved version with your local books. Their changes will be lost.' +
+      (quarantineHeld() ? ' This also acknowledges the quarantine hold: quarantined records will remain only in the local backup.' : '') + '\n' +
       'Cancel = Keep both for now: your changes stay on this device, unsaved, until you resolve this.');
     if (force) {
-      auditAction = 'force-overwrite';
+      if (quarantineHeld()) setQuarantineHold(false); // force-overwrite explicitly acknowledges (shared hold cleared)
+      setAuditAction('force-overwrite');
       snoozedVersion = null;
       setBase(verOf(remote), remote.updatedAt || 0, remote.by || '');
       if (depth >= 3) { toast('Repeated conflicts — please reload the page and try again.', 'error'); return 'kept'; }
@@ -1120,10 +1646,18 @@
     return 'kept';
   }
   async function attemptPush(depth, retried) {
-    // Never write through a ref opened for a previous account (deleted /
-    // switched user in the same page): enter() reloads on uid change.
+    // Quarantine hold is enforced HERE, the single choke point every
+    // path funnels through (debounce, visibility/beforeunload/pagehide
+    // flush, online, logout, restore, remote-triggered, type-switch):
+    // no sanitized save may overwrite quarantined records without the
+    // user exporting/acknowledging first. Dirty state is preserved.
+    if (mmHoldBlocks(quarantineHeld())) { holdToast(); return 'held'; }
     const cur = auth && auth.currentUser;
     if (cur && enteredUid && cur.uid !== enteredUid) return 'skipped';
+    if (baseVersion < 0) { // both-changed sentinel: conflict must resolve first
+      toast('Still unsaved: resolve the save conflict first so nothing is overwritten.', 'error');
+      return 'kept';
+    }
     let snapshot;
     try { snapshot = cleanDoc(); }
     catch (e) { saveFailed(e); return 'failed'; }
@@ -1131,22 +1665,102 @@
       toast('Books are too large to save to the cloud safely (over 4.5 MB). Export/archive old entries; your changes are kept on this device, unsaved.', 'error');
       return 'failed';
     }
+    // cleanDoc() itself can raise the hold (damaged other-type book
+    // omitted from the snapshot): re-check before committing, or this
+    // very push would overwrite that type in the cloud.
+    if (mmHoldBlocks(quarantineHeld())) { holdToast(); return 'held'; }
     const snapPrint = fpHash(snapshot);
     const base = baseVersion || 0;
+    // Audit label is bound to the exact content it was set for: a
+    // destructive label from a failed/abandoned op can never attach
+    // to a later unrelated save.
+    if (window.mmAuditAction) setAuditAction(window.mmAuditAction);
+    const act = (auditActionFp === snapPrint) ? auditAction : 'save';
+    if (snapshotPending && snapshotPending.version < base) snapshotPending = null; // stale, see adoptRemote
+    // Poisoned next slot (pre-cycle-2 versionKey squat): a meta row
+    // for v<base+1> whose version is not base+1 cannot be legitimate
+    // and rules will refuse this save while it occupies the slot.
+    // Surface the admin recovery instead of a bare permission error.
+    // (Meta is member-readable; history/audit-only squats surface via
+    // the admin History panel's next-slot warning.)
+    try {
+      const nextMeta = (await db.ref(histBase() + '/historyMeta/' + mmKeyForVersion(base + 1)).once('value')).val();
+      if (nextMeta && nextMeta.version !== base + 1) {
+        window.mmDirty = true;
+        toast('Cloud saving is blocked by a poisoned snapshot slot ' + mmKeyForVersion(base + 1) +
+          ' (stored version ' + nextMeta.version + '). The admin must clear it: History button (bottom-right) → Clear slot. Your changes are kept on this device, unsaved.', 'error');
+        return 'snapshot-held';
+      }
+    } catch (e) { /* unreadable meta: the transaction/rules still arbitrate */ }
+    // Snapshot-before-replace (client side; rules enforce it too):
+    // a committed version whose snapshot failed, or a legacy doc
+    // being migrated, must be snapshotted before we overwrite it.
+    if (snapshotPending && snapshotPending.version === base) {
+      const okSnap = await ensureSnapshot(snapshotPending.doc, snapshotPending.action);
+      if (!okSnap) {
+        window.mmDirty = true;
+        toast('Cloud saving is paused: the backup snapshot of version ' + base +
+          ' has not landed yet (or its slot was squatted with mismatched content), so overwriting it could lose that version. ' +
+          (mmCanSnapshotSlot(cur && cur.uid, snapshotPending.doc && snapshotPending.doc.by, canRestore())
+            ? 'Check your connection and try again; if it persists, clear + re-snapshot the slot via the History button (bottom-right).'
+            : 'Only that version\'s author or the admin can snapshot it — ask the author to sign in and save, or the admin to use History (bottom-right) → Clear + re-snapshot.') +
+          ' Your changes are kept on this device, unsaved.', 'error');
+        return 'snapshot-held';
+      }
+      const wasFp = snapshotPending.fp;
+      snapshotPending = null;
+      if (wasFp && wasFp === snapPrint) {
+        // Nothing new to save: the earlier commit + snapshot are done.
+        window.mmDirty = false;
+        clearPersistedDirty(snapPrint);
+        clearRecoveredDirty(); // recovered state is now committed+snapshot
+        refusedMemo = null;
+        auditAction = 'save'; auditActionFp = null;
+        if (canRestore()) pruneHistory(base);
+        return 'saved';
+      }
+    }
     let result;
     try {
       result = await ref.transaction(current => {
         const cv = current ? verOf(current) : 0;
         if (cv !== base) return; // abort: cloud moved since we last saw it
         if (!current && base !== 0) return; // doc vanished under us
-        return { ...snapshot, version: base + 1, updatedAt: SV() };
+        return { ...snapshot, version: base + 1, versionKey: mmKeyForVersion(base + 1), updatedAt: SV() };
       });
     } catch (e) {
-      if (isPermissionDenied(e) && !retried && cur && typeof cur.getIdToken === 'function') {
+      if (isPermissionDenied(e) && !retried && cur) {
         try {
-          await cur.getIdToken(true); // pick up email_verified / fresh claims
+          if (typeof cur.getIdToken === 'function') await cur.getIdToken(true);
           if (!auth.currentUser || auth.currentUser.uid !== cur.uid) return 'skipped';
-          return attemptPush(depth, true); // rebuilt payload, latest edits
+          // Rules may have denied because the previous version has no
+          // snapshot yet (legacy migration / earlier snapshot failure):
+          // snapshot the current cloud doc, then retry once — ONLY if
+          // that snapshot actually landed. Cycle-3 rules bind snapshot
+          // creation to the author/admin, so for another member's
+          // version ensureSnapshot legitimately fails; blind-retrying
+          // the transaction would just hit the same denial and report
+          // a generic failure. Hold as snapshot-pending instead.
+          let snapshotAttempted = false, snapshotOk = false, heldDoc = null;
+          try {
+            const currentDoc = (await ref.once('value')).val();
+            if (currentDoc && verOf(currentDoc) === base) {
+              snapshotAttempted = true; heldDoc = currentDoc;
+              snapshotOk = await ensureSnapshot(currentDoc, 'save');
+            }
+          } catch (e3) { snapshotOk = false; }
+          if (mmPermissionRetryOutcome(snapshotAttempted, snapshotOk) === 'snapshot-held') {
+            if (heldDoc) snapshotPending = { version: base, action: 'save', doc: heldDoc, fp: null };
+            window.mmDirty = true;
+            toast('Cloud saving is paused: the backup snapshot of version ' + base +
+              ' could not be written, so overwriting it could lose that version. ' +
+              (heldDoc && !mmCanSnapshotSlot(cur.uid, heldDoc.by, canRestore())
+                ? 'Only that version\'s author or the admin can snapshot it — ask the author to sign in and save, or the admin to use History (bottom-right) → Clear + re-snapshot.'
+                : 'Check your connection and try again; if it persists, the admin clears + re-snapshots the slot via the History button (bottom-right).') +
+              ' Your changes are kept on this device, unsaved.', 'error');
+            return 'snapshot-held';
+          }
+          return attemptPush(depth, true);
         } catch (e2) {
           saveFailed(e2, 'Your email shows verified, but the database token may still be stale: wait a moment and make any small edit to save again; if it keeps failing, sign out and back in.');
           return 'failed';
@@ -1157,36 +1771,55 @@
     }
     if (!result.committed) {
       const rv = result.snapshot && result.snapshot.val();
-      // Our own already-committed doc (e.g. a retry after the first attempt
-      // actually landed): that is a save, not a conflict.
-      // Own-commit only if content matches exactly what we tried to
-      // write — a newer edit made during the ambiguous commit must not
-      // be cleared as if saved.
-      if (!(rv && rv.device === me && verOf(rv) === base + 1 && fpHash(rv) === snapPrint)) return handleConflict(rv, depth);
+      if (!(rv && rv.device === me && verOf(rv) === base + 1 && fpHash(rv) === snapPrint)) {
+        // Conflict/kept: drop the destructive label so it cannot
+        // mislabel whatever save eventually succeeds.
+        auditAction = 'save'; auditActionFp = null; window.mmAuditAction = null;
+        return handleConflict(rv, depth);
+      }
     }
     const saved = (result.snapshot && result.snapshot.val()) || {};
-    setBase(base + 1, saved.updatedAt || Date.now(), saved.by || (cur && cur.uid) || '');
+    const committed = { ...snapshot, version: base + 1, versionKey: mmKeyForVersion(base + 1),
+      updatedAt: saved.updatedAt || Date.now(), by: saved.by || (cur && cur.uid) || '' };
+    setBase(base + 1, committed.updatedAt, committed.by);
     snoozedVersion = null;
     if (pendingRemote && verOf(pendingRemote) <= base + 1) pendingRemote = null;
     consumedGen = requestGen;
+    // Await the snapshot+audit BEFORE clearing dirty or reporting
+    // saved: a save is not done until its backup slot has landed.
+    const snapOk = await ensureSnapshot(committed, act);
+    auditAction = 'save'; auditActionFp = null; window.mmAuditAction = null;
+    if (!snapOk) {
+      snapshotPending = { version: base + 1, action: act, doc: committed, fp: snapPrint };
+      window.mmDirty = true;
+      persistDirty();
+      toast('Your books saved as version ' + (base + 1) + ', but the backup snapshot/audit record FAILED to write. ' +
+        'Saving is paused before the next overwrite until it lands — check your connection, make a small edit or reopen the app to retry, and tell the admin before destructive changes.', 'error');
+      mirror(snapshot, base + 1);
+      return 'saved-no-snapshot';
+    }
+    if (canRestore()) pruneHistory(base + 1);
+    // Committed + snapshot landed: any recovered dirty flag/backup is
+    // an ancestor of the cloud doc now — clear it by key (live other
+    // tabs excepted) even if a newer edit is already pending, so it
+    // can never resurrect behind the cloud on a later reload.
+    clearRecoveredDirty();
     let nowPrint = null;
     try { nowPrint = fpHash(cleanDoc()); } catch (e) {}
     if (nowPrint === snapPrint) {
-      window.mmDirty = false; // clear ONLY on committed push of exactly this state
+      window.mmDirty = false; // clear ONLY on committed push + snapshot of exactly this state
       clearPersistedDirty(snapPrint);
       refusedMemo = null;
-    } else {
+    } else if (!quarantineHeld()) {
       window.pushToCloud(); // edited while pushing: save the newer state too
     }
-    mirror(snapshot, base + 1); // QR visitors follow the committed version
-    const act = window.mmAuditAction || auditAction;
-    window.mmAuditAction = null; auditAction = 'save';
-    writeHistoryAudit({ ...snapshot, version: base + 1, updatedAt: saved.updatedAt || Date.now() }, act);
+    mirror(snapshot, base + 1); // QR visitors follow the committed version (mirror itself hold-guards)
     return 'saved';
   }
   function pushNow() {
     const run = async () => {
-      if (requestGen === consumedGen) return 'skipped'; // already saved / resolved
+      if (mmHoldBlocks(quarantineHeld())) { holdToast(); return 'held'; }
+      if (requestGen === consumedGen && !snapshotPending) return 'skipped';
       consumedGen = requestGen;
       pushInFlight = true;
       try { return await attemptPush(0, false); }
@@ -1198,7 +1831,11 @@
   }
   function flushPush() {
     if (!ref || isDash) return Promise.resolve();
-    if (!(window.mmDirty || pushPending || pushInFlight)) return Promise.resolve();
+    // Every flush trigger (visibility/beforeunload/pagehide/online/
+    // logout/restore/remote) lands here AND in attemptPush: the hold
+    // blocks both, dirty state survives for export/acknowledge.
+    if (mmHoldBlocks(quarantineHeld())) { holdToast(); return Promise.resolve('held'); }
+    if (!(window.mmDirty || pushPending || pushInFlight || snapshotPending)) return Promise.resolve();
     clearTimeout(pushTimer);
     if (pushPending) { pushPending = false; return pushNow(); }
     if (!pushInFlight) { requestGen++; return pushNow(); } // retry a failed push now
@@ -1208,17 +1845,11 @@
   window.pushToCloud = function () {
     if (!ref || isDash) return;
     persistDirty(); // every local save (saveSystemData -> here) records dirty+fingerprint first
-    if (window.mmQuarantineHold) {
-      toast('Cloud saving is paused by the quarantine hold. Review the quarantined records (Quarantine button, bottom-right) to resume.', 'error');
-      mirror();
-      return;
-    }
+    if (window.mmAuditAction) setAuditAction(window.mmAuditAction);
+    if (mmHoldBlocks(quarantineHeld())) { holdToast(); return; } // no mirror of sanitized books either
     requestGen++;
     pushPending = true;
     clearTimeout(pushTimer);
-    // Mirror to QR visitors independently of the main push: if the push
-    // fails or conflicts, visitors still follow edits/type switches, and
-    // adoptRemote re-mirrors if the user reloads the latest version.
     mirror();
     pushTimer = setTimeout(() => { pushPending = false; pushNow(); }, 400);
   };
@@ -1361,6 +1992,12 @@
       if (!chosenDirty) mismatchDirty = dirtyList[0];
     }
     const persistedDirty = chosenDirty || mismatchDirty;
+    // Cycle-2 H2: remember exactly which foreign flag/backup this
+    // arbitration acted on (plus any flag already equal to the cloud
+    // doc, i.e. provably saved) so resolution clears those keys —
+    // and only those keys; a live other tab's flag is never cleared.
+    registerRecoveredDirty(persistedDirty);
+    dirtyList.forEach(r => { if (cloudFp && r.fp === cloudFp) registerRecoveredDirty(r); });
     const localDirty = !!((chosenDirty && (!snap || localFp !== cloudFp)) || mismatchDirty);
     const snapVer = verOf(snap);
     let storedBase = null;
@@ -1405,6 +2042,8 @@
       window.mmDirty = localDirty;
       if (!localStorage.getItem(STORAGE_KEYS.ENTRIES)) entries = [];
     }
+    if (snap && !snap.versionKey)
+      snapshotPending = { version: snapVer, action: 'save', doc: snap, fp: null }; // legacy migration snapshot before first overwrite
     applyCompanyInfoToUI();
     updateBusinessTemplateButtons();
     $('entry-date').value = (typeof localToday === 'function') ? localToday() : new Date().toISOString().slice(0, 10);
@@ -1428,6 +2067,13 @@
     };
     window.addEventListener('storage', e => {
       if (!e.key || e.key.includes(me)) return;
+      if (e.key === quarantineHoldKeyFor(u.uid)) {
+        // Hold set/cleared in another tab: mirror it here immediately.
+        window.mmQuarantineHold = e.newValue === '1';
+        updateQuarantineBtn();
+        if (window.mmQuarantineHold) holdToast();
+        return;
+      }
       if (Object.values(STORAGE_KEYS).includes(e.key) || e.key.startsWith(dirtyPrefixFor(u.uid))) onOtherTab();
     });
     if (bc) bc.onmessage = e => { if (e.data && e.data.tab !== me) onOtherTab(); };
@@ -1443,7 +2089,7 @@
     const r = db.ref('shared/' + tok);
     let timer = null;
     const lock = () => { r.off(); clearInterval(timer); lockDashboard(); };
-    if (!tok) return lock();
+    if (!/^[a-z0-9]{24}$/.test(tok)) return lock();
     // Tombstoned token = revoked/expired for good: lock even if a node
     // somehow reappears under the same token.
     db.ref('sharedTombstones/' + tok).on('value', s => { if (s.exists()) lock(); }, () => {});

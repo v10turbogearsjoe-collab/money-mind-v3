@@ -132,3 +132,168 @@ Deploy order: push code + redeploy rules back-to-back, hard-refresh; do not test
 Member destructive guard (clear-all/reset admin-only in UI; rules deny a member emptying a non-empty journal) + backup/audit: every committed save writes a full history snapshot + meta + append-only audit record (who/when/action/version; audit create-only own-uid, no update/delete, admin/owner read); admin/owner History panel restores any of the last 20 snapshots as a new version. Cross-tab: per-tab dirty flag + full doc backup + presence heartbeat, storage/BroadcastChannel sync, adopt never clears another live tab's dirty, reload arbitration uses dirty.base before the shared base key. Fingerprint is post-validation canonical; dirty mismatch = conflict dialog, never clean adopt (backup restored when it matches). QR: deleted/expired tokens are tombstoned (rules refuse recreation by anyone), dashboard checks owner in link, edits/URL typing update the same token (no rotation kicking viewers), regeneration/mirror serialized. Quarantine: dropped records preserved in a local backup, cloud saving held until export/acknowledge; subCategory/statement pairing enforced in rules; 4.5MB doc-size guard. Other-type books sanitized before push (damaged type omitted + repair/reset path, never bricks saving). openingBalance: normal-balance flip and delete blocked while an opening balance exists. Offline enter from cache (cached role + edition cache), logout flush timeout with discard escape.
 Known residuals: Feb-29 non-leap dates pass rules regex (validator quarantines + preserves, counted); count caps still impossible in RTDB rules (validator + quarantine + size guard); member with a plausible full doc can still overwrite company books — now attributed, audited, and restorable from history.
 Deploy order: push code + redeploy rules back-to-back, hard-refresh; do not test between (new client writes history/audit/tombstone paths old rules deny; member clear-all denial is new in rules).
+
+## Cycle-1 must-fix (2026-12-21 re-audit of round-3)
+Quarantine hold is enforced in `attemptPush`/`flushPush`/`pushNow`/`mirror` — every
+flush path (visibility/beforeunload/pagehide/online/logout/restore/remote/type-switch)
+is blocked while held; type-switch `normalizeBook` drops and the load `emptyGuarded`/
+damaged branches now preserve raw records and hold (accumulating, never overwriting an
+earlier quarantine backup). No sanitized save or QR mirror overwrites quarantined
+records without export/acknowledge (force-overwrite confirm explicitly acknowledges).
+History/meta/audit use deterministic ids: the committed doc carries
+`versionKey: "v<version>"` and snapshots live at `history/<versionKey>`,
+`historyMeta/<versionKey>`, `audit/<versionKey>` (pre-versionKey docs migrate through
+a one-time `legacy` slot, snapshotted by the new client before its first overwrite).
+Rules bind each record to the current committed data node (id = its versionKey;
+version/by/updatedAt must match it; meta/audit carry `snapshotBy` = writer), so
+snapshots/audit cannot be forged or spammed — one create-only slot per committed
+version. Non-save audit ids are deterministic too (`qr-<token>`, `invite-<createdAt>`,
+`member-remove-<uid>`; invite/member actions admin-only in rules, QR bound to a real
+shared token owned by the writer). Rules require the previous version's
+history+meta+audit to exist before `data` can be overwritten, so even a raw REST
+write cannot skip the snapshot of the version it replaces; the client also awaits
+the snapshot before clearing dirty/reporting saved and pauses further overwrites
+until a failed snapshot lands. Audit labels are bound to the exact content
+fingerprint they were set for, so a failed/abandoned destructive op cannot mislabel
+a later save. Prune reads newest 60 meta (`limitToLast`), verifies meta against
+snapshot content (version/by/updatedAt/counts/fingerprint), keeps the newest 20
+verified plus current, pre-destructive, legacy and all unverified pairs, and rules
+forbid deleting snapshots newer than current-20 (except the current slot, admin-only,
+for squat recovery). The History panel reads newest 50 meta, labels unverified
+legacy slots, and restore verifies meta vs snapshot and warns before proceeding.
+Shared/tombstone tokens must match `^[a-z0-9]{24}$` in rules (anti-squat);
+tombstone `expiresAt` must equal the shared node's own `expiresAt` (server-bound,
+not device clock); audit version is clamped at 0 (never -1); member/trap email must
+equal `auth.token.email`; QR countdown shows the reused token's real expiry.
+Deploy order: push code + redeploy rules back-to-back, hard-refresh; do not test
+between (old client writes push-id history and no versionKey — new rules deny its
+saves; new client against old rules writes versionKey/snapshotBy fields old rules
+reject via `$other:false`).
+
+### Honest remaining limits (count caps / storage DoS)
+RTDB rules have NO `numChildren()` (deploy rejects it) and no subtree-equality or
+size operator, so these cannot be enforced server-side: counts of accounts/entries/
+lines/books, total document bytes, number of shared tokens, and exact snapshot
+content equality with the committed doc. Mitigations in place: deterministic
+one-per-version history/meta/audit and one-per-token tombstone/audit slots (spam
+requires real version commits / real tokens), field length/range caps in rules,
+client validator truncation + quarantine on adopt/load, 4.5MB client doc-size
+guard, QR expiry (30 min, server-capped, non-extendable) + tombstones, panel/prune
+`limitToLast` bounded reads, meta fingerprint/count verification on prune/restore.
+Residuals: a member can still commit many legitimate-looking versions (each with a
+full snapshot; prune keeps 20 verified), create many expiring QR tokens, or — via
+raw REST — write a doc with far more than 500 accounts/10,000 entries than the
+validator would keep (adopting clients truncate+quarantine+hold, and the previous
+version remains restorable); a member who races the honest client's snapshot write
+can squat the deterministic slot with bound-but-fake content, which fails closed
+(saving pauses, meta fingerprint mismatch warns on restore, admin clears the slot).
+True count/size/content enforcement needs a backend (Cloud Functions/App Check
+with server validation), which this static app does not have.
+
+## Cycle-2 must-fix (2026-12-21 re-audit of cycle-1)
+H1: rules bind `data.versionKey === 'v' + data.version` in both editions
+(`.write` + `.validate`), so a commit can no longer squat a future/past
+snapshot slot. Already-poisoned slots are recoverable without opening
+forgery: admin (company) / owner (multi) may delete a history/meta/audit
+slot only when it is provably mismatched (slot id `v<digits>` !=
+`'v'+stored version` — a legitimate slot always matches), plus the
+current slot's audit row once its meta is gone or its `snapshotBy`
+disagrees with the meta. The History panel surfaces poisoned rows and a
+squatted next-version slot with Clear, and Clear + re-snapshot for the
+current slot (re-snapshot is rules-bound to the current data node); a
+poisoned next-slot meta also blocks the push client-side with a pointer
+to that recovery instead of a bare permission error. No alternate-key
+fallback: strict binding + admin clear keeps one canonical slot.
+H2: a dirty flag/backup recovered at enter from a dead tab/session (the
+one arbitration acted on, plus any flag already equal to the cloud doc)
+is registered and cleared by its own key on successful push, clean
+adopt, and conflict resolution — a live other tab's flag/backup is never
+cleared — so its stale backup/base cannot resurrect behind the cloud.
+H3: `historyMeta` accounts/entries counts are informational and no
+longer upper-capped in rules (a huge doc cannot brick its own snapshot).
+H4: panel/restore show author vs `snapshotBy` and warn on mismatch
+(snapshotBy legitimately differs when the next saver snapshots the
+previous version, so it is a shown warning, not a verify failure);
+`ensureSnapshot` verifies history content and the audit row against
+meta where readable (owner/admin) and fails closed on mismatch, while
+company members (history not readable) proceed on meta-match instead of
+deadlocking — admin Clear + re-snapshot is the recovery, no deadlock.
+H5: member removal rotates the invite code FIRST, then removes, then
+audits (invite-rotate + member-remove); partial failure is reported
+exactly (rotate failed = not removed; remove failed = rotated but still
+a member; audit failed = removed/rotated with warning).
+Mediums: quarantine hold persisted per edition+uid and shared across
+tabs/reloads (storage-event synced, cleared only by acknowledge/
+force-overwrite, wiped on logout); stale `snapshotPending` cleared when
+a newer doc is adopted; restore warns about unsaved local edits.
+Deploy order: redeploy rules FIRST, then push code, then hard-refresh.
+Cycle-1 clients already write `versionKey: "v<version>"`, so the new
+binding does not break them, and the count-cap removal only loosens;
+new code against old rules would fail slot-clear audit deletes and
+still hit the count caps. After deploy, smoke-test one save (proves
+RTDB `'v' + version` concatenation on the live rules; a denial is
+fail-closed with no data loss — revert rules if it ever denied), open
+History as admin to check for any poisoned/next slot, and only then
+treat v3 as testable. No push/deploy was done by the cycle-2 fix itself.
+Remaining limits: admin/owner can still clear the CURRENT slot and
+re-snapshot (by design, for squat recovery; the re-snapshot is bound to
+the current books, but the original current-slot audit row is replaced);
+a squatted slot with only history/audit (no meta) is visible only in
+the admin panel probe, not to members; count/size/content-equality
+limits from cycle-1 are unchanged (no `numChildren()` in RTDB rules).
+
+## Cycle-3 must-fix (2026-12-21 re-audit of cycle-2)
+H1: history/meta/audit CREATE for a save slot (current `v<version>`
+and the pre-versionKey `legacy` slot alike) is now rules-bound to
+the committed doc's author (`auth.uid === data.by`) or the company
+admin (the owner in multi). A member can no longer squat another
+author's deterministic slot with bound-but-fake content. The honest
+flow is unaffected: the author snapshots their own commit, the admin
+can snapshot/re-snapshot anyone's version (History panel), restore
+saves as the admin's own new version, and prune/slot-clear deletes
+are unchanged (admin/owner). Trade-off, by design: if the author
+committed but never snapshotted (crash/offline), the NEXT member's
+save pauses as snapshot-held until the author signs in and saves or
+the admin uses History → Clear + re-snapshot — it never overwrites
+an unsnapshotted version and never lets a third party forge its
+backup. QR/invite/member-remove audit creates are not save slots
+and are unchanged.
+H2: the PERMISSION_DENIED retry now checks `ensureSnapshot`'s
+result: a failed snapshot returns `snapshot-held` (pending snapshot
+registered, dirty kept, author/admin recovery named in the toast)
+instead of blind-retrying the transaction into the same denial.
+H3: the History panel probes the current slot (`legacy` when the
+doc has no versionKey) for history/meta/audit existence and content
+match, and shows Clear + re-snapshot when it is squatted, meta is
+missing, any part is missing, or it was never snapshotted (no meta
+row existed to hang the button on). A partial legacy slot beside a
+versioned current doc is reported (it does not block saves; rules
+only clear legacy while it is current). Slot-clear now probes
+existence first, so absent parts no longer fail the clear and block
+the re-snapshot.
+Cheap mediums: tab-presence expiry widened 7s → 90s (background-tab
+heartbeat throttling); a quarantine backup too large to store (or
+storage full/blocked) now toasts a loud warning in both
+`holdQuarantine` and `mmPreserveQuarantine` instead of silently
+keeping only the earlier backup; the validator derives `statement`
+from category always, counting missing/invalid/mismatched values as
+a coercion instead of dropping the account or accepting a
+category/statement mismatch the rules would deny (identical copy in
+app.js/dashboard.js, fallback validator likewise); history
+`.validate` accepts legacy version 0 (`>= 0`, matching its child
+rule and meta/audit).
+Deploy order: redeploy rules FIRST, then push code, then
+hard-refresh. Rules-first is safe for cycle-2 clients (authors and
+admin snapshot as before; a member snapshotting another author's
+missing slot now fails closed into the paused state instead of
+squatting it), and the new client against old rules would still
+work but leave the squat hole open until rules land. After deploy,
+smoke-test: author save (snapshot lands), a second member save
+after it, admin History panel (current slot shows no warning), and
+only then treat v3 as testable. No push/deploy was done by the
+cycle-3 fix itself.
+Remaining limits: a member whose predecessor never snapshotted is
+paused until author/admin acts (deliberate, see H1); count/size/
+content-equality limits from cycle-1 are unchanged (no
+`numChildren()` in RTDB rules); admin/owner current-slot
+clear + re-snapshot remains by design for squat recovery.

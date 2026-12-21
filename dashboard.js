@@ -150,7 +150,6 @@ window.mmValidateBook = function (raw) {
         'Revenue': ['Operating Revenue'],
         'Expenses': ['Cost of Goods Sold', 'Operating Expenses']
     };
-    var STATEMENTS = ['Balance Sheet', 'Income Statement'];
     var MAX_AMOUNT = 1e12;
     function err(msg) { if (errors.length < 100) errors.push(msg); }
     function isObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
@@ -301,15 +300,18 @@ window.mmValidateBook = function (raw) {
             if (!category) return drop('invalid category');
             var normalBalance = canon(a.normalBalance, ['Debit', 'Credit'], 'account[' + i + '].normalBalance');
             if (!normalBalance) return drop('invalid normalBalance');
-            var statement;
-            if (a.statement === undefined || a.statement === null || a.statement === '') {
-                // Derived, never silent: counted so the caller warns.
+            // Statement is fully determined by category (rules enforce
+            // the same pairing). Derive it always; a missing, invalid,
+            // case-variant or category-mismatched value is a counted
+            // coercion (quarantine-warned), never silent and never a
+            // whole-account drop for a field we can derive exactly.
+            var statement = (category === 'Revenue' || category === 'Expenses') ? 'Income Statement' : 'Balance Sheet';
+            if (a.statement !== statement) {
                 dropped.coercions++;
-                err('account[' + i + '].statement: missing, derived from category');
-                statement = (category === 'Revenue' || category === 'Expenses') ? 'Income Statement' : 'Balance Sheet';
-            } else {
-                statement = canon(a.statement, STATEMENTS, 'account[' + i + '].statement');
-                if (!statement) return drop('invalid statement');
+                err('account[' + i + '].statement: ' +
+                    (a.statement === undefined || a.statement === null || a.statement === ''
+                        ? 'missing' : 'invalid/mismatched') +
+                    ', derived from category');
             }
             // No silent subCategory fix-up: an unknown/missing value
             // quarantines the account (its entries then drop as
