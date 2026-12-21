@@ -17,7 +17,7 @@
     <!-- Font Awesome Icons -->
     <link rel="stylesheet" href="assets/fontawesome.css">
     <link rel="stylesheet" href="assets/serif.css">
-    <link rel="stylesheet" href="assets/design.css?v=20261221k">
+    <link rel="stylesheet" href="assets/design.css?v=20261222a">
 
     <script>
         tailwind.config = {
@@ -47,7 +47,7 @@
                     <div class="flex-1">
                         <div class="eyebrow" style="color:#D9B45F">Money Mind · Ledger · Live</div>
                         <h1 id="header-company-name" class="text-lg sm:text-xl font-extrabold tracking-tight" style="color:#F7F4EE">Horizon Trading & Supplies Co.</h1>
-                        <p id="header-company-tagline" class="text-xs text-stone-300 mt-0.5">Integrated Accounting System — Automated Accounting Cycle & Financial Statements</p>
+                        <p id="header-company-tagline" class="text-xs text-stone-300 mt-0.5">Accounting cycle &amp; statements</p>
                     </div>
                 </div>
                 <div class="flex items-center gap-2 sm:gap-3 flex-wrap">
@@ -81,12 +81,10 @@
         </div>
 <section id="view-dashboard" class="space-y-6">
             <div class="mm-hero mm-ruled-dark">
-                <div class="flex items-center gap-2.5 flex-wrap">
-                    <span class="eyebrow">Live Dashboard</span>
-                    <span class="company-name-ref text-xs font-bold" style="color:#9DB8A9">Horizon Trading & Supplies Co.</span>
+                <div class="mm-hero-copy">
+                    <span class="eyebrow">Live · Read-only</span>
+                    <h2>The books, live.</h2>
                 </div>
-                <h2 class="mt-3">The books, live<br>and balanced.</h2>
-                <p>Read-only view — every number below updates in real time as entries are posted. No editing controls, nothing to break.</p>
             </div>
 
             <!-- 8 Executive KPI Cards -->
@@ -99,9 +97,9 @@
                 <div class="mm-panel-head">
                     <div>
                         <h3 class="text-base font-extrabold text-pine-800 flex items-center gap-2">
-                            <span>Key Financial Ratios &amp; Health Indicators</span>
+                            <span>Ratios</span>
                         </h3>
-                        <p class="text-xs text-stone-500">Automated liquidity, solvency (leverage), and profitability ratios computed from live ledger balances</p>
+                        <p class="text-xs text-stone-500">Liquidity, leverage, profit — from live balances</p>
                     </div>
                     <span class="px-3 py-1 rounded-lg bg-pine-50 text-pine-800 text-xs font-bold self-start sm:self-auto">Ratio Analysis</span>
                 </div>
@@ -115,8 +113,8 @@
                 <div class="mm-panel cell-wide">
                     <div class="mm-panel-head">
                         <div>
-                            <h3 class="text-base font-extrabold text-pine-800">Revenue & Expenses Trend</h3>
-                            <p class="text-xs text-stone-500">Cumulative revenue vs. cumulative expenses trajectory across dates</p>
+                            <h3 class="text-base font-extrabold text-pine-800">Revenue vs Expenses</h3>
+                            <p class="text-xs text-stone-500">Cumulative, by date</p>
                         </div>
                         <span class="eyebrow" style="color:#55655C">Performance Trend</span>
                     </div>
@@ -129,8 +127,8 @@
                 <div class="mm-panel">
                     <div class="mm-panel-head">
                         <div>
-                            <h3 class="text-base font-extrabold text-pine-800">Assets & Liabilities Trend</h3>
-                            <p class="text-xs text-stone-500">Balance sheet growth trajectory of total assets vs. liabilities</p>
+                            <h3 class="text-base font-extrabold text-pine-800">Assets vs Liabilities</h3>
+                            <p class="text-xs text-stone-500">Cumulative, by date</p>
                         </div>
                         <span class="eyebrow" style="color:#55655C">Position Trend</span>
                     </div>
@@ -144,8 +142,8 @@
                 <div class="mm-panel cell-wide">
                     <div class="mm-panel-head">
                         <div>
-                            <h3 class="text-base font-extrabold text-pine-800">Revenue, Expenses & Net Profit Summary</h3>
-                            <p class="text-xs text-stone-500">Operating performance comparison derived from Income Statement balances</p>
+                            <h3 class="text-base font-extrabold text-pine-800">Income Summary</h3>
+                            <p class="text-xs text-stone-500">From the income statement</p>
                         </div>
                         <span class="eyebrow" style="color:#55655C">Income Statement</span>
                     </div>
@@ -158,8 +156,8 @@
                 <div class="mm-panel">
                     <div class="mm-panel-head">
                         <div>
-                            <h3 class="text-base font-extrabold text-pine-800">Financial Position Structure</h3>
-                            <p class="text-xs text-stone-500">Assets, Liabilities & Equity distribution</p>
+                            <h3 class="text-base font-extrabold text-pine-800">Position</h3>
+                            <p class="text-xs text-stone-500">Assets, liabilities, equity</p>
                         </div>
                         <span class="eyebrow" style="color:#55655C">Balance Sheet</span>
                     </div>
@@ -173,7 +171,7 @@
                 <div class="mm-panel-head">
                     <div>
                         <div class="mm-panel-title">Recent Activity</div>
-                        <p class="mm-panel-sub">Latest 5 transactions posted to the General Ledger</p>
+                        <p class="mm-panel-sub">Latest five entries</p>
                     </div>
                 </div>
                 <div id="dashboard-recent-entries" class="mm-timeline"></div>

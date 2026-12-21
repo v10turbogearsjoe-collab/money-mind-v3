@@ -33,45 +33,33 @@ If this file and the CSS disagree, the CSS wins — then fix this file.
 
 | Token | Hex | Use |
 |---|---|---|
-| `--paper` | `#F7F4EE` | warm paper, light glass tint base |
+| `--paper` | `#F7F4EE` | warm paper, app background (60%) |
 | `--paper-2` | `#F1EBDF` | secondary paper |
 | `--surface` | `#FFFFFF` | solid fallback surfaces |
 | `--ink` | `#14201C` | primary text |
 | `--ink-2` | `#3D4A44` | secondary text |
-| `--ink-3` | `#55655C` → `#3D4A44` on glass | muted text (≥4.5:1 on paper/white/glass) |
+| `--ink-3` | `#46554D` | muted text (≥4.5:1 on paper/white) |
 | `--line` / `--line-2` | `#E3DCCF` / `#EFE9DC` | hairlines |
 | `--pine` | `#0E5B45` | ledger green, primary actions |
 | `--pine-deep` | `#0A2E23` | dark panels |
-| `--pine-ink` | `#06231B` | deepest ink-green, backdrop |
+| `--pine-ink` | `#06231B` | deepest ink-green, rail/header (30%) |
 | `--pine-soft` | `#E7EFE9` | green tint fills |
-| `--brass` | `#B98A2F` | accent, used sparingly (coin dot, margin rule, stamp) |
-| brass text on paper | `#7C5A1D` / `#6B4E14` on glass | eyebrow labels (contrast-safe) |
+| `--brass` | `#B98A2F` | accent, 10% max (coin dot, margin rule, corner tick, stamp) |
+| brass text on paper | `#7C5A1D` | eyebrow labels (contrast-safe) |
 | `--red` | `#B3402E` | errors, discrepancy, delete |
-| backdrop | `linear-gradient(160deg,#0B3527,#06231B 55%,#04150F)` fixed | ambient base |
+| backdrop | flat `--paper` | no gradient, no aurora, no glow |
 
-Aurora blobs over backdrop (slow 46s drift, off under reduced-motion):
-green `rgba(20,140,105,.55)`, brass `rgba(185,138,47,.38)`,
-teal `rgba(13,110,95,.50)`, pale brass `rgba(217,180,95,.26)` — radial, transparent-edged.
+**60-30-10:** paper 60 / pine+ink 30 / brass 10 max, every screen.
 
-## Liquid glass material
+## Material — flat paper, glass once
 
-Everything is glass over the ambient backdrop. Values (CSS variables):
-
-- Light glass: `rgba(247,244,238,.60–.84)` by surface weight
-- Dark glass: `--glass-dark: rgba(10,46,35,.58)`, strong `rgba(6,35,27,.72)`
-- Primary glass: `--glass-green: rgba(14,91,69,.82)`
-- Blur: `--glass-blur: blur(22px) saturate(175%)`; small elements
-  `blur(14px) saturate(160%)`; large panels 16px blur on mobile (performance)
-- Edge: `1px solid rgba(255,255,255,.55)` + specular inset highlights
-  (`--glass-spec` / `--glass-spec-dark`: bright top edge, shaded bottom, side glints)
-- Shadow: layered contact shadow — tight dark directly under, soft ambient beyond
-  (`--glass-shadow`). Objects sit on a surface; nothing floats.
-- Hover: specular sheen sweep. Press: compress `scale(.97)` + highlight shift.
-- Fallbacks are mandatory: `@supports` without backdrop-filter → near-solid tints,
-  fully readable. `@media print` → glass fully OFF, solid white/ink, no backdrop.
-- Contrast rule: body text ≥4.5:1 against worst-case glass-over-backdrop.
-  Raise glass opacity or darken text — never ship unreadable glass.
-- QR code itself always on near-opaque white (scannability beats style).
+Overhaul 2026-12-22 (6 reference reels, applied selectively, not 100%):
+the liquid-glass-everywhere layer was removed. Surfaces are flat paper/
+white with hairline borders and a 1px contact shadow. **Glass is used
+exactly once: the login card** (`.mm-auth-card`, translucent paper +
+blur over the solid pine-ink auth backdrop). Dock, top strip, menus,
+modals, user bar: all solid. Print: solid white/ink as before.
+QR code always on solid white (scannability beats style).
 
 ## Typography
 
@@ -90,18 +78,22 @@ Everything is glass over the ambient backdrop. Values (CSS variables):
 
 ## Spacing, radius, layout
 
-- Radius scale (vary it — uniform radius reads generated): statement doc 6–18px,
-  meta 10px, buttons 10px, entry/account cards 14–18px, KPI 18px, panels 22px,
-  sidebar 26px, dock/chips/badges pill (999px).
-- Shell: desktop grid `252px sidebar + minmax(0,1fr)`; main max-width 1280px,
-  padding 26px 30px 44px. Sidebar is a floating glass panel (margin + 26px radius).
-- Mobile (≤1023px): compact brand header + floating glass bottom dock
-  (icon+label, sliding ink/glass pill, safe-area padding, journal count badge);
-  CSV/Print collapse into a glass action sheet; QR stays one tap.
-- Breakpoints in use: 1100, 1023, 760, 420, 380px. Must hold at 360px wide.
-- Dashboard = asymmetric bento: dark hero panel → KPI bento (Revenue wide,
-  Net Income dark hero tile, Equity/Status wide) → ratio strip → chart bento
-  (unequal spans) → recent-activity timeline with date chips. No uniform card grid.
+- One card style everywhere: 10px radius, hairline border, flat shadow,
+  brass corner tick on panels. Buttons/inputs 8px. Chips/badges pill.
+- Equal spacing: 16px between blocks, 20px panel padding. Left-aligned.
+  One-line short titles, 1–2 word labels, names wrap never overlap.
+- Shell: flat grid `240px pine rail + minmax(0,1fr)`, flat paper top
+  strip with bottom hairline — nothing floats. Nav grouped
+  Books / Reports / Setup with folio numbers 01–07, short labels
+  (full names in aria-labels). Important actions top-right, one
+  primary button per view.
+- Mobile (≤700px; 701px breakpoint kept): solid bottom dock
+  (icon+label, sliding ink pill, safe-area), 16px inputs (no focus
+  zoom, keyboard-safe), CSV/Print in action sheet, QR one tap.
+- Dashboard: compact ledger header strip (no welcome banner, no
+  duplicate balance/QR) → KPI as one ruled ledger block (hairline
+  cells, Net Income pine cell) → ratios as ruled cells → chart grid
+  → recent-activity timeline.
 - Journal = voucher cards (date chip, ID, description, total, DR/CR rows with
   indented credits). Ledger = account chips + movement timeline with running
   balance. Accounts = card grid. Statements = formal documents: centered head,
@@ -123,18 +115,17 @@ Everything is glass over the ambient backdrop. Values (CSS variables):
 - Desktop-only (pointer:fine): magnetic primary CTA (≤4px lean), mouse
   spotlight on KPI tiles, expanding icon buttons reveal labels on hover/focus.
 - All transitions interruptible (CSS transitions, not keyframe locks).
-- `prefers-reduced-motion`: aurora, stagger, sheen, magnetic all off.
+- `prefers-reduced-motion`: stagger, magnetic all off.
 
 ## Components
 
-- **Buttons:** one filled primary per screen (green glass), ghost secondaries
-  (paper glass). Brass underline accent on primary hover. Disabled = dimmed +
-  tooltip saying *why* (updates live, e.g. entry difference amount).
-- **Inputs:** glass wells, inner shadow, brass/pine focus ring; visible
+- **Buttons:** one filled primary per screen (solid pine), ghost secondaries.
+  Brass underline on primary hover. Pressed state on every button
+  (translateY 1px + scale .985). Disabled = dimmed + tooltip saying *why*.
+- **Inputs:** solid white, hairline border, pine focus ring; visible
   focus-visible outline everywhere (pine on light, brass on dark).
-- **Dock:** glass pill, blur 26px saturate 185%, refraction-edge active pill,
-  pressed item warps `scale(1.07,.9)` spring ("bending tab bar").
-- **Toasts:** dark glass; success = popping check; error lives longer;
+- **Dock:** solid white pill, ink active pill, pressed item warps slightly.
+- **Toasts:** solid pine-ink; success = popping check; error lives longer;
   delete toast carries Undo (6.5s).
 - **7 UI states, always designed:** empty (logo watermark + serif headline +
   next-step button), loading (skeleton shimmer + pulsing mark), error (cause +
@@ -144,8 +135,8 @@ Everything is glass over the ambient backdrop. Values (CSS variables):
 - **Charts:** pine/brass/red palette, hairline gridlines, gradient area fill
   (green→transparent only), rounded bars, direct labels at line ends/arcs
   instead of legend boxes, dark custom tooltips, staggered draw-in.
-- **Auth:** split composition — ink-glass aside (big mark, serif wordmark,
-  "Every debit has its credit. Every book, balanced.") + paper-glass form;
+- **Auth:** split composition — solid pine aside (big mark, serif wordmark,
+  "Every debit has its credit. Every book, balanced.") + the one glass card (form);
   stacked with lockup on mobile. Verify-email view matches.
 
 ## Do / Don't
@@ -156,12 +147,13 @@ segmented); key actions first/last in menus; real empty/error/offline states;
 escape all user text (`esc()`) before `innerHTML`; cap user text lengths
 (company 80, tagline 160, account 80, description 200, line memo 120).
 
-**Don't:** purple/indigo anything; decorative gradients (aurora backdrop and
-chart area fills excepted); emoji as icons; sparkle icons; dot grids; radial
-orbs; rainbow coloring; colored left stripes on cards; uniform rounded-3xl
-shadow cards; centered-everything; fake testimonials/countdowns; checkmark
+**Don't:** purple/indigo anything; gradients or glow (chart area fill in
+JS excepted); glass anywhere except the login card; emoji as icons;
+sparkle icons; dot grids; radial orbs; rainbow coloring; colored left
+stripes on cards; floating panels; welcome banners; duplicate balance
+rows; centered-everything; fake testimonials/countdowns; checkmark
 bullets; external fonts/scripts/images (everything self-hosted, zero
-third-party requests); glass so transparent text suffers; weakening security
+third-party requests); weakening security
 (email verification, database rules, invite, QR expiry, honeypot) for design.
 
 ## Accessibility floor

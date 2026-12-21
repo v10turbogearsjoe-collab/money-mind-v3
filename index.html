@@ -20,7 +20,7 @@
     <!-- Font Awesome Icons -->
     <link rel="stylesheet" href="assets/fontawesome.css">
     <link rel="stylesheet" href="assets/serif.css">
-    <link rel="stylesheet" href="assets/design.css?v=20261221k">
+    <link rel="stylesheet" href="assets/design.css?v=20261222a">
 
     <script>
         tailwind.config = {
@@ -143,7 +143,7 @@
                                 </button>
                             </div>
                             <p id="header-company-tagline" onclick="toggleCompanyEdit(true)" class="text-xs text-stone-300 mt-0.5 cursor-pointer hover:text-white transition">
-                                Integrated Accounting System — Automated Accounting Cycle & Financial Statements
+                                Accounting cycle &amp; statements
                             </p>
                         </div>
 
@@ -208,37 +208,39 @@
     <!-- Navigation Bar (7 Tabs) -->
     <nav class="no-print">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div class="mm-nav-label">Books</div>
             <div id="nav-tabs">
                 <div id="mm-nav-indicator"></div>
-                <button data-tab="dashboard" class="tab-btn active">
-                    <i class="fa-solid fa-chart-pie"></i>
+                <div class="mm-nav-label">Books</div>
+                <button data-tab="dashboard" class="tab-btn active" aria-label="Dashboard">
+                    <span class="mm-nav-no">01</span><i class="fa-solid fa-chart-pie"></i>
                     <span>Dashboard</span>
                 </button>
-                <button data-tab="journal" class="tab-btn">
-                    <i class="fa-solid fa-book-open"></i>
-                    <span>General Journal</span>
+                <button data-tab="journal" class="tab-btn" aria-label="General Journal">
+                    <span class="mm-nav-no">02</span><i class="fa-solid fa-book-open"></i>
+                    <span>Journal</span>
                     <span id="nav-journal-count" class="bg-stone-200 text-stone-700 text-xs px-2 py-0.5 rounded-full">0</span>
                 </button>
-                <button data-tab="ledger" class="tab-btn">
-                    <i class="fa-solid fa-folder-tree"></i>
-                    <span>General Ledger</span>
+                <button data-tab="ledger" class="tab-btn" aria-label="General Ledger">
+                    <span class="mm-nav-no">03</span><i class="fa-solid fa-folder-tree"></i>
+                    <span>Ledger</span>
                 </button>
-                <button data-tab="trial" class="tab-btn">
-                    <i class="fa-solid fa-scale-unbalanced-flip"></i>
+                <div class="mm-nav-label">Reports</div>
+                <button data-tab="trial" class="tab-btn" aria-label="Trial Balance">
+                    <span class="mm-nav-no">04</span><i class="fa-solid fa-scale-unbalanced-flip"></i>
                     <span>Trial Balance</span>
                 </button>
-                <button data-tab="income" class="tab-btn">
-                    <i class="fa-solid fa-file-invoice-dollar"></i>
-                    <span>Income Statement</span>
+                <button data-tab="income" class="tab-btn" aria-label="Income Statement">
+                    <span class="mm-nav-no">05</span><i class="fa-solid fa-file-invoice-dollar"></i>
+                    <span>Income</span>
                 </button>
-                <button data-tab="balance" class="tab-btn">
-                    <i class="fa-solid fa-building-columns"></i>
+                <button data-tab="balance" class="tab-btn" aria-label="Balance Sheet">
+                    <span class="mm-nav-no">06</span><i class="fa-solid fa-building-columns"></i>
                     <span>Balance Sheet</span>
                 </button>
-                <button data-tab="accounts" class="tab-btn">
-                    <i class="fa-solid fa-sitemap"></i>
-                    <span>Chart of Accounts</span>
+                <div class="mm-nav-label">Setup</div>
+                <button data-tab="accounts" class="tab-btn" aria-label="Chart of Accounts">
+                    <span class="mm-nav-no">07</span><i class="fa-solid fa-sitemap"></i>
+                    <span>Accounts</span>
                 </button>
             </div>
         </div>
@@ -266,18 +268,13 @@
         <section id="view-dashboard" class="tab-view space-y-6">
             <!-- Hero -->
             <div class="mm-hero mm-ruled-dark">
-                <div class="flex items-center gap-2.5 flex-wrap">
-                    <span class="eyebrow">Executive Dashboard</span>
-                    <span class="company-name-ref text-xs font-bold" style="color:#9DB8A9">Horizon Trading & Supplies Co.</span>
+                <div class="mm-hero-copy">
+                    <span class="eyebrow">Books</span>
+                    <h2>The books, at a&nbsp;glance.</h2>
                 </div>
-                <h2 class="mt-3">Your books, balanced<br>and beautifully clear.</h2>
-                <p>Every KPI, ratio, chart and statement below recalculates the moment you post a journal entry — no refresh, no spreadsheet archaeology.</p>
                 <div class="mm-hero-actions no-print">
                     <button onclick="switchTab('journal')" class="mm-hero-primary">
-                        <i class="fa-solid fa-plus"></i><span>New Journal Entry</span>
-                    </button>
-                    <button type="button" onclick="toggleQrModal(true)" class="mm-hero-ghost" title="Scan QR Code to view dashboard">
-                        <i class="fa-solid fa-qrcode"></i><span>Share Live QR</span>
+                        <i class="fa-solid fa-plus"></i><span>New Entry</span>
                     </button>
                 </div>
             </div>
@@ -292,9 +289,9 @@
                 <div class="mm-panel-head">
                     <div>
                         <h3 class="text-base font-extrabold text-pine-800 flex items-center gap-2">
-                            <span>Key Financial Ratios &amp; Health Indicators</span>
+                            <span>Ratios</span>
                         </h3>
-                        <p class="text-xs text-stone-500">Automated liquidity, solvency (leverage), and profitability ratios computed from live ledger balances</p>
+                        <p class="text-xs text-stone-500">Liquidity, leverage, profit — from live balances</p>
                     </div>
                     <span class="eyebrow self-start sm:self-auto" style="color:#55655C">Ratio Analysis</span>
                 </div>
@@ -309,8 +306,8 @@
                 <div class="mm-panel cell-wide">
                     <div class="mm-panel-head">
                         <div>
-                            <h3 class="text-base font-extrabold text-pine-800">Revenue & Expenses Trend</h3>
-                            <p class="text-xs text-stone-500">Cumulative revenue vs. cumulative expenses trajectory across dates</p>
+                            <h3 class="text-base font-extrabold text-pine-800">Revenue vs Expenses</h3>
+                            <p class="text-xs text-stone-500">Cumulative, by date</p>
                         </div>
                         <span class="eyebrow" style="color:#55655C">Performance Trend</span>
                     </div>
@@ -323,8 +320,8 @@
                 <div class="mm-panel">
                     <div class="mm-panel-head">
                         <div>
-                            <h3 class="text-base font-extrabold text-pine-800">Assets & Liabilities Trend</h3>
-                            <p class="text-xs text-stone-500">Balance sheet growth trajectory of total assets vs. liabilities</p>
+                            <h3 class="text-base font-extrabold text-pine-800">Assets vs Liabilities</h3>
+                            <p class="text-xs text-stone-500">Cumulative, by date</p>
                         </div>
                         <span class="eyebrow" style="color:#55655C">Position Trend</span>
                     </div>
@@ -337,8 +334,8 @@
                 <div class="mm-panel cell-wide">
                     <div class="mm-panel-head">
                         <div>
-                            <h3 class="text-base font-extrabold text-pine-800">Revenue, Expenses & Net Profit Summary</h3>
-                            <p class="text-xs text-stone-500">Operating performance comparison derived from Income Statement balances</p>
+                            <h3 class="text-base font-extrabold text-pine-800">Income Summary</h3>
+                            <p class="text-xs text-stone-500">From the income statement</p>
                         </div>
                         <span class="eyebrow" style="color:#55655C">Income Statement</span>
                     </div>
@@ -351,8 +348,8 @@
                 <div class="mm-panel">
                     <div class="mm-panel-head">
                         <div>
-                            <h3 class="text-base font-extrabold text-pine-800">Financial Position Structure</h3>
-                            <p class="text-xs text-stone-500">Assets, Liabilities & Equity distribution</p>
+                            <h3 class="text-base font-extrabold text-pine-800">Position</h3>
+                            <p class="text-xs text-stone-500">Assets, liabilities, equity</p>
                         </div>
                         <span class="eyebrow" style="color:#55655C">Balance Sheet</span>
                     </div>
@@ -367,7 +364,7 @@
                 <div class="mm-panel-head">
                     <div>
                         <div class="mm-panel-title">Recent Activity</div>
-                        <p class="mm-panel-sub">Latest 5 transactions posted to the General Ledger</p>
+                        <p class="mm-panel-sub">Latest five entries</p>
                     </div>
                     <button onclick="switchTab('journal')" class="text-sm font-extrabold text-pine-700 hover:text-pine-900 flex items-center gap-1.5 no-print">
                         <span>View All</span><i class="fa-solid fa-arrow-right text-xs"></i>
@@ -387,8 +384,8 @@
                     <div class="flex items-center gap-2.5">
                         <i class="fa-solid fa-pen-to-square text-pine-400 text-lg"></i>
                         <div>
-                            <h2 class="text-base font-extrabold">Record New Double-Entry Journal Voucher</h2>
-                            <p class="text-xs text-pine-200">Total Debits must equal Total Credits before posting to the General Ledger</p>
+                            <h2 class="text-base font-extrabold">New Entry</h2>
+                            <p class="text-xs text-pine-200">Debits must equal credits to post</p>
                         </div>
                     </div>
                     <div class="flex items-center gap-2">
@@ -475,8 +472,8 @@
                 <div class="mm-panel-head flex-wrap">
                     <div>
                         <span class="company-name-ref text-xs font-extrabold text-pine-700 block mb-0.5">Horizon Trading & Supplies Co.</span>
-                        <div class="mm-panel-title">General Journal Register</div>
-                        <p class="mm-panel-sub">Chronological log of all posted entries with debit and credit line details</p>
+                        <div class="mm-panel-title">Journal Register</div>
+                        <p class="mm-panel-sub">All posted entries, newest first</p>
                     </div>
                     <div class="flex flex-wrap items-center gap-2 no-print">
                         <div class="relative">
@@ -506,8 +503,8 @@
                 <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-5 border-b border-stone-200">
                     <div>
                         <span class="company-name-ref text-xs font-extrabold text-pine-700 block mb-0.5">Horizon Trading & Supplies Co.</span>
-                        <h2 class="text-xl font-extrabold text-pine-800">General Ledger (Account Statement)</h2>
-                        <p class="text-xs text-stone-500 mt-0.5">Select any account to inspect all posted journal movements and its running balance</p>
+                        <h2 class="text-xl font-extrabold text-pine-800">Ledger</h2>
+                        <p class="text-xs text-stone-500 mt-0.5">Pick an account. Running balance included.</p>
                     </div>
                     <div class="w-full md:w-80 no-print">
                         <label class="block text-xs font-bold text-stone-600 mb-1">Select Account:</label>
@@ -529,7 +526,7 @@
                 <div class="mm-panel-head">
                     <div>
                         <div class="mm-panel-title" id="ledger-table-title">Account Movements</div>
-                        <p class="mm-panel-sub">Running balance reflects the account's normal balance</p>
+                        <p class="mm-panel-sub">By normal balance</p>
                     </div>
                 </div>
                 <div id="ledger-tbody" class="mm-timeline"></div>
@@ -545,8 +542,8 @@
                 <div class="p-6 border-b border-stone-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div>
                         <span class="company-name-ref text-xs font-extrabold text-pine-700 block mb-0.5">Horizon Trading & Supplies Co.</span>
-                        <h2 class="text-xl font-extrabold text-pine-800">Trial Balance (Totals & Net Balances)</h2>
-                        <p class="text-xs text-stone-500 mt-0.5">Automated summary of all account balances verifying mathematical equality before financial reporting</p>
+                        <h2 class="text-xl font-extrabold text-pine-800">Trial Balance</h2>
+                        <p class="text-xs text-stone-500 mt-0.5">Every balance, checked equal</p>
                     </div>
                     <div id="trial-balance-badge" class="px-4 py-2 rounded-xl text-sm font-extrabold flex items-center gap-2">
                         <!-- Populated dynamically -->
@@ -619,7 +616,7 @@
             <div class="mm-doc-head" style="background:var(--surface);border:1px solid var(--line);border-radius:6px;box-shadow:var(--shadow-card)">
                 <div>
                     <span class="company-name-ref text-xs font-extrabold text-pine-700 block">Horizon Trading & Supplies Co.</span>
-                    <h2 class="text-xl font-extrabold text-pine-800">Statement of Financial Position (Balance Sheet)</h2>
+                    <h2 class="text-xl font-extrabold text-pine-800">Balance Sheet</h2>
                 </div>
                 <span class="text-xs font-semibold text-stone-500">Assets = Liabilities + Shareholders' Equity</span>
             </div>
@@ -692,7 +689,7 @@
                         <i class="fa-solid fa-xmark mr-1"></i> Cancel Edit
                     </button>
                 </div>
-                <p id="account-form-subtitle" class="text-xs text-stone-500 mb-4">New accounts appear immediately in General Journal dropdowns, General Ledger, Trial Balance, and Financial Statements.</p>
+                <p id="account-form-subtitle" class="text-xs text-stone-500 mb-4">Usable everywhere, immediately.</p>
 
                 <form id="add-account-form" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
                     <input type="hidden" id="editing-original-code" value="">
@@ -743,8 +740,8 @@
                 <div class="mm-panel-head flex-wrap">
                     <div>
                         <span class="company-name-ref text-xs font-extrabold text-pine-700 block mb-0.5">Horizon Trading & Supplies Co.</span>
-                        <div class="mm-panel-title">Master Chart of Accounts</div>
-                        <p class="mm-panel-sub">Edit or delete accounts — accounts with posted journal entries are protected from deletion to maintain ledger integrity</p>
+                        <div class="mm-panel-title">Accounts</div>
+                        <p class="mm-panel-sub">Posted accounts cannot be deleted</p>
                     </div>
                     <div class="flex items-center gap-2 no-print">
                         <div class="relative">
