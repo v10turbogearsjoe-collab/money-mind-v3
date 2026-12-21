@@ -253,6 +253,9 @@ window.mmValidateBook = function (raw) {
 
         // ---- Entries (cap 10000, unique ids, balanced, known accounts) ----
         var rawEntries = toArr(raw.entries);
+        // Firebase cannot store []: an empty journal round-trips as
+        // entriesEmpty:true with no entries child. That is valid, not dropped.
+        if (rawEntries === null && raw.entriesEmpty === true) rawEntries = [];
         if (rawEntries === null) { err('entries: not an array'); rawEntries = []; }
         if (rawEntries.length > 10000) {
             dropped.entries += rawEntries.length - 10000;
@@ -1148,7 +1151,9 @@ document.getElementById('add-account-form').addEventListener('submit', function(
 
         const idx = accounts.findIndex(a => a.code === originalCode);
         if (idx !== -1) {
+            const prevOpening = accounts[idx].openingBalance;
             accounts[idx] = { code, name, category, subCategory, normalBalance, statement };
+            if (prevOpening !== undefined && prevOpening !== null) accounts[idx].openingBalance = prevOpening;
             if (code !== originalCode) {
                 entries.forEach(ent => {
                     ent.lines.forEach(line => {
@@ -1167,6 +1172,10 @@ document.getElementById('add-account-form').addEventListener('submit', function(
         refreshAllViews();
         showToast(`Account "${name}" (${code}) updated successfully!`, 'success');
     } else {
+        if (accounts.length >= 500) {
+            showToast('Chart of accounts is full (500 accounts max). Delete an unused account before adding another.', 'error');
+            return;
+        }
         accounts.push({ code, name, category, subCategory, normalBalance, statement });
         accounts.sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
         saveSystemData();
@@ -1183,6 +1192,10 @@ document.getElementById('add-account-form').addEventListener('submit', function(
 function confirmDeleteAccount(code) {
     const acc = accounts.find(a => a.code === code);
     if (!acc) return;
+    if (accounts.length <= 1) {
+        showToast('Cannot delete the last account — the chart of accounts must keep at least one account.', 'error');
+        return;
+    }
 
     const usedInEntries = entries.filter(ent => ent.lines.some(l => l.accountCode === code));
     if (usedInEntries.length > 0) {
@@ -1830,6 +1843,10 @@ window.mmRebuildJournal = function () {
 
 function addJournalLineRow() {
     const tbody = document.getElementById('journal-lines-body');
+    if (tbody.children.length >= 50) {
+        showToast('A journal entry can have at most 50 lines.', 'error');
+        return;
+    }
     const rowIndex = tbody.children.length + 1;
     const tr = document.createElement('tr');
     tr.className = 'journal-line-row hover:bg-stone-50/70';
@@ -1990,6 +2007,27 @@ document.getElementById('journal-form').addEventListener('submit', function(e) {
 
     if (!date) {
         showToast('Please pick the entry date.', 'error');
+        releaseSubmit();
+        return;
+    }
+    const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+    if (!dateMatch || Number(dateMatch[1]) < 1900 || Number(dateMatch[1]) > 2999) {
+        showToast('Entry date must be between year 1900 and 2999.', 'error');
+        releaseSubmit();
+        return;
+    }
+    if (entries.length >= 10000) {
+        showToast('Journal is full (10,000 entries max). This entry was not posted.', 'error');
+        releaseSubmit();
+        return;
+    }
+    if (lines.length > 50) {
+        showToast('A journal entry can have at most 50 lines. This entry was not posted.', 'error');
+        releaseSubmit();
+        return;
+    }
+    if (lines.some(l => l.debit < 0 || l.credit < 0 || l.debit > 1e12 || l.credit > 1e12)) {
+        showToast('Line amounts must be between 0 and 1,000,000,000,000. This entry was not posted.', 'error');
         releaseSubmit();
         return;
     }
@@ -2586,6 +2624,7 @@ async function buildExpiringDashboardUrl() {
     const base = ((document.getElementById('qr-url-input').value || '').trim() || getDefaultDashboardUrl()).split('#')[0];
     qrExpiresAt = Date.now() + QR_VALIDITY_MS;
     const snapshot = await encodeQrSnapshot();
+    if (!snapshot) { currentQrUrl = ''; return ''; } // live mirror failed: no QR issued
     qrDataFingerprint = currentDataFingerprint();
     const sep = base.includes('?') ? '&' : '?';
     // The signature covers the snapshot too, so the numbers in
@@ -2663,6 +2702,10 @@ async function regenerateQrCode() {
     const container = document.getElementById('qrcode-canvas-container');
     const targetUrl = await buildExpiringDashboardUrl();
     if (token !== qrBuildToken) return; // a newer QR superseded this one
+    if (!targetUrl) {
+        container.innerHTML = `<div class="text-xs text-rose-600 text-center p-4 font-bold">QR could not be created — the live view failed to save. Check your connection and reopen this dialog.</div>`;
+        return;
+    }
     container.innerHTML = '';
 
     if (typeof QRCode !== 'undefined') {
@@ -2687,6 +2730,7 @@ async function regenerateQrCode() {
 async function copyDashboardUrl() {
     // Copy the full expiring link (the same one the QR encodes).
     const link = currentQrUrl || await buildExpiringDashboardUrl();
+    if (!link) { showToast('No live link to copy — the QR live view failed to save. Try again.', 'error'); return; }
     const tmp = document.createElement('textarea');
     tmp.value = link;
     document.body.appendChild(tmp);

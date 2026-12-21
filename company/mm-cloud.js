@@ -64,22 +64,37 @@
   // Clean snapshot of the books doc (no version/updatedAt yet). JSON round-trip
   // strips undefined/functions and turns NaN/Infinity into null, so no field
   // Firebase rejects can ride along.
-  const cleanDoc = () => JSON.parse(JSON.stringify({ businessType, companyInfo, accounts, entries,
-    books: (typeof booksByType !== 'undefined' ? booksByType : {}), by: me }));
+  const cleanDoc = () => {
+    const doc = JSON.parse(JSON.stringify({ businessType, companyInfo, accounts, entries,
+      books: (typeof booksByType !== 'undefined' ? booksByType : {}),
+      by: (auth && auth.currentUser) ? auth.currentUser.uid : '', device: me }));
+    // Firebase cannot store an empty array (it becomes null/absent), so an
+    // empty journal is written as entriesEmpty:true with no entries child.
+    // Rules require accounts + (entries or entriesEmpty), which blocks a
+    // minimal-doc overwrite while still allowing fresh/delete-all books.
+    const flagEmpty = b => {
+      if (!b || typeof b !== 'object') return;
+      if (!Array.isArray(b.entries) || !b.entries.length) { delete b.entries; b.entriesEmpty = true; }
+      else delete b.entriesEmpty;
+    };
+    flagEmpty(doc);
+    Object.values(doc.books || {}).forEach(flagEmpty);
+    return doc;
+  };
   const fingerprint = doc => JSON.stringify([doc.businessType, doc.companyInfo, doc.accounts, doc.entries, doc.books]);
   // QR visitors only ever see the current type's books, never the others.
   const mirror = (sourceDoc, version) => {
-    if (!(token && Date.now() < tokenExp)) return Promise.resolve();
-    if (!auth || !auth.currentUser) return Promise.resolve();
+    if (!(token && Date.now() < tokenExp)) return Promise.resolve(false);
+    if (!auth || !auth.currentUser) return Promise.resolve(false);
     let shared;
     try {
       const { books, ...rest } = sourceDoc || cleanDoc();
       shared = { ...rest, version: version != null ? version : (baseVersion || 0),
         updatedAt: SV(), owner: auth.currentUser.uid, expiresAt: tokenExp };
-    } catch (e) { mirrorFailed(e); return Promise.resolve(); }
+    } catch (e) { mirrorFailed(e); return Promise.resolve(false); }
     return db.ref('shared/' + token).set(shared)
-      .then(() => { mirrorFailing = false; })
-      .catch(mirrorFailed);
+      .then(() => { mirrorFailing = false; return true; })
+      .catch(e => { mirrorFailed(e); return false; });
   };
   function mirrorFailed(e) {
     console.error('Money Mind QR mirror failed', e);
@@ -101,8 +116,13 @@
     const t = token;
     clearTimeout(tokenTimer);
     tokenTimer = setTimeout(() => db.ref('shared/' + t).remove().catch(() => {}), Math.max(0, tokenExp - Date.now()) + 1000);
-    if (old && old !== t) db.ref('shared/' + old).remove().catch(() => {}); // best-effort
-    await mirror();
+    const ok = await mirror();
+    if (!ok) { // never hand out a QR whose live node was not written
+      token = ''; tokenExp = 0; clearTimeout(tokenTimer);
+      toast('QR could not be created because the live view failed to save. Check your connection and try again.', 'error');
+      return '';
+    }
+    if (old && old !== t) db.ref('shared/' + old).remove().catch(() => {}); // best-effort, only once the new QR works
     return t;
   };
 
@@ -180,7 +200,20 @@
     b.innerHTML = '<span></span><button id="mm-code" class="hidden" title="Click to copy the invite code"></button><button id="mm-copy" class="hidden" title="Copy invite code">Copy</button><button id="mm-new" class="hidden" title="Generate a new invite code" aria-label="Generate a new invite code">&#8635;</button><button id="mm-members-btn" class="hidden" title="View and remove company members">Members</button><button id="mm-out">Log out</button>';
     b.firstChild.textContent = u.email + (role ? ' \u00b7 ' + role : '');
     document.body.appendChild(b);
-    $('mm-out').onclick = async () => { wipe(); await auth.signOut(); location.reload(); };
+    $('mm-out').onclick = async () => {
+      const outBtn = $('mm-out'); outBtn.disabled = true;
+      try {
+        if (isDirty() || pendingRemote || snoozedVersion !== null) {
+          await flushPush(); // save first; a conflict dialog may appear here
+        }
+        if (window.mmDirty || pendingRemote || snoozedVersion !== null) {
+          if (!confirm('You have changes that are NOT saved to the cloud yet (save failed or a conflict is unresolved).\n\nOK = Log out anyway and DISCARD those unsaved changes.\nCancel = Stay logged in and resolve the save first.')) {
+            outBtn.disabled = false; return;
+          }
+        }
+      } catch (e) { outBtn.disabled = false; return; }
+      wipe(); await auth.signOut(); location.reload();
+    };
     if (role === 'admin') {
       const c = $('mm-code'), cp = $('mm-copy'), nw = $('mm-new'), mb = $('mm-members-btn');
       let code = '';
@@ -255,10 +288,11 @@
             rm.textContent = 'Remove';
             rm.style.cssText = 'background:#fff;color:#7f1d1d;border:0;border-radius:999px;padding:4px 12px;font-weight:700;cursor:pointer';
             rm.onclick = () => {
-              if (!confirm('Remove ' + (m.email || uid) + ' from the company workspace? They lose access to the shared books immediately.')) return;
+              if (!confirm('Remove ' + (m.email || uid) + ' from the company workspace? They lose access to the shared books immediately, and the invite code will be rotated so they cannot rejoin with the old code.')) return;
               db.ref('company/members/' + uid).remove()
-                .then(() => toast('Member removed.', 'info'))
-                .catch(e => toast('Could not remove member: ' + ((e && e.message) || e), 'error'));
+                .then(() => db.ref('company/inviteCode').set({ code: newCode(), createdAt: SV() }))
+                .then(() => toast('Member removed and invite code rotated. Share the new code (bottom-right) with staff who still need to join.', 'info'))
+                .catch(e => toast('Member removal/invite rotation failed: ' + ((e && e.message) || e) + ' Check the member list and rotate the invite code manually.', 'error'));
             };
             row.appendChild(rm);
           }
@@ -415,13 +449,18 @@
     });
     return { book: { companyInfo: ci, accounts: accs, entries: ents }, dropped, errors: [] };
   }
+  // mmValidateBook reports dropped as {accounts, entries}; the fallback
+  // reports a plain number. Number({accounts,entries}) is NaN, which used
+  // to silence the quarantine warning entirely.
+  const droppedTotal = d => (typeof d === 'number' && isFinite(d)) ? d
+    : (d && typeof d === 'object') ? (Number(d.accounts) || 0) + (Number(d.entries) || 0) : 0;
   function validateBook(raw) {
     if (typeof window.mmValidateBook === 'function') {
       try {
         const r = window.mmValidateBook(raw);
         if (r && r.book && typeof r.book === 'object') {
           const b = r.book;
-          return { dropped: Number(r.dropped) || 0, errors: r.errors || [], book: {
+          return { dropped: droppedTotal(r.dropped), errors: r.errors || [], book: {
             companyInfo: (b.companyInfo && typeof b.companyInfo === 'object')
               ? { name: str(b.companyInfo.name, 200), tagline: str(b.companyInfo.tagline, 400) }
               : { name: '', tagline: '' },
@@ -432,7 +471,7 @@
                 debit: Number(l && l.debit) || 0, credit: Number(l && l.credit) || 0, note: str(l && l.note, 300) })) }))
           } };
         }
-        return { book: null, dropped: (r && Number(r.dropped)) || 1, errors: (r && r.errors) || ['invalid book'] };
+        return { book: null, dropped: (r && droppedTotal(r.dropped)) || 1, errors: (r && r.errors) || ['invalid book'] };
       } catch (e) {
         console.error('mmValidateBook threw; using fallback validator', e);
         return fallbackValidateBook(raw);
@@ -452,9 +491,26 @@
         ' bad record(s) quarantined). Your current books were kept.', 'error');
       return false;
     }
+    // Empty-book guard: a doc with no accounts AND no entries never wipes
+    // books that exist on this device (minimal/malformed overwrite).
+    // Delete-all-entries still adopts fine: the chart of accounts remains.
+    if (!current.book.accounts.length && !current.book.entries.length &&
+        ((typeof accounts !== 'undefined' && accounts.length) ||
+         (typeof entries !== 'undefined' && entries.length))) {
+      toast('The saved books were empty and were NOT loaded. Your current books were kept.', 'error');
+      return false;
+    }
     let newBooks = null;
     if (typeof booksByType !== 'undefined') {
+      // Preserve locally held types the doc does not mention: a doc without
+      // books (or with only some types) must not erase the other types.
       newBooks = {};
+      if (booksByType && typeof booksByType === 'object') {
+        Object.keys(booksByType).forEach(k => {
+          if (BIZ_TYPES.includes(k) && booksByType[k] && typeof booksByType[k] === 'object')
+            newBooks[k] = JSON.parse(JSON.stringify(booksByType[k]));
+        });
+      }
       const rawBooks = (d.books && typeof d.books === 'object') ? d.books : {};
       Object.keys(rawBooks).forEach(k => {
         if (!BIZ_TYPES.includes(k)) { dropped++; return; } // unknown type: quarantine
@@ -462,7 +518,7 @@
         dropped += r.dropped || 0;
         if (r.book) newBooks[k] = r.book; else dropped++;
       });
-      if (!newBooks[newType]) newBooks[newType] = JSON.parse(JSON.stringify(current.book));
+      newBooks[newType] = JSON.parse(JSON.stringify(current.book));
     }
     // Assign the fully-built state in one go.
     businessType = newType;
@@ -528,7 +584,12 @@
   function processRemote(d) {
     if (!d || typeof d !== 'object') return;
     const v = verOf(d);
-    if (d.by === me) { if (v > baseVersion) setBase(v, d.updatedAt || 0, d.by); return; } // own echo
+    // Own echo: the SDK fires the listener with our SPECULATIVE transaction
+    // value (applyLocally) before the server commits/aborts. It must never
+    // advance baseVersion — only the committed transaction result in
+    // attemptPush does. Advancing here let an aborted/conflicted push
+    // silently overwrite the other device on the next flush.
+    if (d.device === me) return;
     if (pendingRemote && v === verOf(pendingRemote) && (d.updatedAt || 0) === (pendingRemote.updatedAt || 0)) return; // already handling
     // Compare version first, then updatedAt/by — never blind-skip an event
     // (the old code dropped the first live event whatever it contained).
@@ -622,10 +683,13 @@
       return 'failed';
     }
     if (!result.committed) {
-      return handleConflict(result.snapshot && result.snapshot.val(), depth);
+      const rv = result.snapshot && result.snapshot.val();
+      // Our own already-committed doc (e.g. a retry after the first attempt
+      // actually landed): that is a save, not a conflict.
+      if (!(rv && rv.device === me && verOf(rv) === base + 1)) return handleConflict(rv, depth);
     }
     const saved = (result.snapshot && result.snapshot.val()) || {};
-    setBase(base + 1, saved.updatedAt || Date.now(), me);
+    setBase(base + 1, saved.updatedAt || Date.now(), saved.by || (cur && cur.uid) || '');
     snoozedVersion = null;
     if (pendingRemote && verOf(pendingRemote) <= base + 1) pendingRemote = null;
     consumedGen = requestGen;
@@ -652,11 +716,12 @@
     return p;
   }
   function flushPush() {
-    if (!ref || isDash) return;
-    if (!(window.mmDirty || pushPending)) return;
+    if (!ref || isDash) return Promise.resolve();
+    if (!(window.mmDirty || pushPending || pushInFlight)) return Promise.resolve();
     clearTimeout(pushTimer);
-    if (pushPending) { pushPending = false; pushNow(); }
-    else if (!pushInFlight) { requestGen++; pushNow(); } // retry a failed push now
+    if (pushPending) { pushPending = false; return pushNow(); }
+    if (!pushInFlight) { requestGen++; return pushNow(); } // retry a failed push now
+    return pushChain; // a push is already running: wait for it (logout)
   }
   window.pushToCloud = function () {
     if (!ref || isDash) return;

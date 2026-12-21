@@ -246,6 +246,9 @@ window.mmValidateBook = function (raw) {
 
         // ---- Entries (cap 10000, unique ids, balanced, known accounts) ----
         var rawEntries = toArr(raw.entries);
+        // Firebase cannot store []: an empty journal round-trips as
+        // entriesEmpty:true with no entries child. That is valid, not dropped.
+        if (rawEntries === null && raw.entriesEmpty === true) rawEntries = [];
         if (rawEntries === null) { err('entries: not an array'); rawEntries = []; }
         if (rawEntries.length > 10000) {
             dropped.entries += rawEntries.length - 10000;
