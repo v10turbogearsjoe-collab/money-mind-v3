@@ -1179,3 +1179,40 @@ input:focus,select:focus,textarea:focus{border-color:var(--ledger-blue)!importan
 .mm-topbar .bg-white\/10{background:rgba(252,250,242,.5)!important;border-color:var(--line)!important}
 #mm-offline{width:max-content;max-width:calc(100vw - 24px);font-size:12.5px;padding:10px 16px}
 #mm-offline i{color:#E8B4A6}
+
+/* ============================================================
+   DE-SLOP PASS (2026-12-30, Migo): no numberfication, no outlines.
+   Numbered markers (01-07 nav, folio/KPI/auth numbers) removed.
+   Outlined boxes removed: panels/cards sit on ledger paper by
+   surface contrast and spacing, not borders. Thick colored side
+   stripes and bottom rules removed. Liquid glass kept: specular
+   edge light carries the material, no drawn outline needed.
+   Focus rings and input borders stay (usability, not decoration).
+   ============================================================ */
+.mm-nav-no,.mm-view-folio,.mm-kpi-folio,.mm-folio-no,.mm-auth-folio{display:none!important}
+.mm-panel,.mm-kpi,.mm-ratio,.mm-entry-card,.mm-acc-card,.mm-meta,.mm-doc,.mm-tl-item,
+.mm-sheet,.bg-white.rounded-2xl,#qr-modal>div,#confirm-modal>div,#expired-screen>div{
+  border:0!important;box-shadow:none!important}
+.mm-panel::before{display:none!important;content:none!important}
+.mm-sidebar{border-right:0}
+#mm-nav-indicator{box-shadow:none}
+.mm-hero{border-bottom:0}
+.mm-hero::before{display:none}
+.mm-kpi.kpi-hero{border-bottom:0}
+.mm-auth-split{border-bottom:0}
+.mm-auth-aside::before{display:none}
+.mm-dash-header{border-bottom:0!important}
+.mm-stamp{border:0}
+.mm-topbar,#mm-glass-menu,#mm-userbar{border:0}
+@media(max-width:700px){#nav-tabs{border:0}}
+.mm-btn-primary,.mm-empty-btn,.mm-auth-btn,#submit-entry-btn{border-color:transparent!important}
+.mm-btn-primary:hover,.mm-empty-btn:hover,.mm-auth-btn:hover,#submit-entry-btn:hover:not(:disabled){box-shadow:none!important}
+.mm-seg,.mm-seg-visitor{border:0!important;box-shadow:none!important}
+.mm-hero::after{display:none!important;content:none!important}
+.mm-edit-company{border:0!important}
+.mm-topbar .bg-white\/10{border-color:transparent!important}
+#balance-status{border:0!important}
+.mm-kpi-grid,.mm-kpi-block{border:0!important;box-shadow:none!important}
+#global-balance-badge{border:0!important}
+#kpi-grid{border:0!important;box-shadow:none!important}
+.mm-kpi{border-right:0!important;border-bottom:0!important}
