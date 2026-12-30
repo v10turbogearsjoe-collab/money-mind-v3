@@ -1,7 +1,7 @@
 # Money Mind v3 (NEW Firebase project — config placeholder, see Setup)
 - `/` multi-user edition: every account has private books. `/company/` company edition: one shared workspace (first account = admin, shows an invite code bottom-right; staff sign up with it).
 - `dashboard.html` needs no login: scan the QR from the main page. The link works for 30 minutes and shows live numbers.
-
+4
 ## Setup
 1. Create a NEW Firebase project for v3 (do not reuse the v1/v2 project). Paste its web config into the REPLACE_ME `FIREBASE_CONFIG` object at the top of `mm-cloud.js` AND `company/mm-cloud.js` (identical). Then Firebase console > Authentication > Sign-in method > Email/Password > Enable.
 2. Realtime Database > Rules > paste `database.rules.json` > Publish.
