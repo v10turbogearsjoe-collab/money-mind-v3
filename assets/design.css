@@ -1216,3 +1216,37 @@ input:focus,select:focus,textarea:focus{border-color:var(--ledger-blue)!importan
 #global-balance-badge{border:0!important}
 #kpi-grid{border:0!important;box-shadow:none!important}
 .mm-kpi{border-right:0!important;border-bottom:0!important}
+
+/* No generic icons: text labels carry meaning; only ledger typographic
+   marks remain where a control has no words of its own. */
+i.fa-solid,i.fa-regular,i.fas,i.far{font-family:inherit!important;font-style:normal;font-weight:700;line-height:1}
+i.fa-solid::before,i.fa-regular::before,i.fas::before,i.far::before{font-family:inherit!important}
+/* Decorative picture-icons beside a written label: gone. */
+i.fa-chart-pie,i.fa-book-open,i.fa-folder-tree,i.fa-scale-unbalanced-flip,
+i.fa-file-invoice-dollar,i.fa-building-columns,i.fa-sitemap,i.fa-store,
+i.fa-briefcase,i.fa-industry,i.fa-vault,i.fa-landmark,i.fa-wallet,
+i.fa-sack-dollar,i.fa-hand-holding-dollar,i.fa-building,i.fa-chart-line,
+i.fa-chart-column,i.fa-scale-balanced,i.fa-scale-unbalanced,i.fa-droplet,
+i.fa-percent,i.fa-arrow-trend-up,i.fa-arrow-trend-down,i.fa-qrcode,
+i.fa-file-csv,i.fa-print,i.fa-copy,i.fa-download,i.fa-floppy-disk,
+i.fa-rotate-left,i.fa-folder-plus,i.fa-link,i.fa-clock,i.fa-wifi,
+i.fa-ellipsis,i.fa-arrow-up-right-from-square,i.fa-circle-info,
+i.fa-magnifying-glass,i.fa-1,i.fa-2,i.fa-3{display:none!important}
+/* Functional marks, set in the text face like a bookkeeper's pen. */
+i.fa-plus::before,i.fa-circle-plus::before{content:"+"}
+i.fa-circle-minus::before{content:"\2212"}
+i.fa-xmark::before{content:"\00d7"}
+i.fa-check::before,i.fa-check-double::before,i.fa-circle-check::before{content:"\2713"}
+i.fa-triangle-exclamation::before,i.fa-circle-exclamation::before{content:"!";color:#A63D2A}
+i.fa-pen::before,i.fa-pen-to-square::before{content:"\270e"}
+i.fa-trash-can::before{content:"\232b"}
+i.fa-arrow-right::before{content:"\2192"}
+/* Search fields lose the magnifier; placeholder words do the job. */
+#journal-search,#accounts-search{padding-left:.8rem!important}
+/* Nav is words only, desktop and dock. */
+.tab-btn i{display:none!important}
+@media(max-width:700px){.tab-btn span{font-size:11px;font-weight:700}}
+/* Export/Print were icon-plus-label; with icons gone the words always show. */
+button[onclick="exportToCSV()"] span,button[onclick="window.print()"] span{display:inline!important}
+/* Expanding icon buttons become plain word buttons. */
+.mm-expand .mm-expand-label{max-width:none!important;opacity:1!important;overflow:visible!important;margin-left:0!important}
