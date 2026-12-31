@@ -276,8 +276,11 @@ window.mmValidateBook = function (raw) {
         // Firebase cannot store []: accountsEmpty:true with no accounts
         // child is a valid empty chart, not dropped. Both together is a
         // counted coercion (rules forbid the pair; accounts wins).
-        if (rawAccounts === null && raw.accountsEmpty === true) rawAccounts = [];
-        if (rawAccounts !== null && raw.accountsEmpty === true) {
+        // Capture presence BEFORE assigning [] for the flag-only case,
+        // or the both-present check below always fires on valid books.
+        var accountsPresent = rawAccounts !== null;
+        if (!accountsPresent && raw.accountsEmpty === true) rawAccounts = [];
+        if (accountsPresent && raw.accountsEmpty === true) {
             dropped.coercions++;
             err('accounts: accounts and accountsEmpty both present, flag ignored');
         }
@@ -350,8 +353,11 @@ window.mmValidateBook = function (raw) {
         var rawEntries = toArr(raw.entries, 'entries');
         // Firebase cannot store []: an empty journal round-trips as
         // entriesEmpty:true with no entries child. That is valid, not dropped.
-        if (rawEntries === null && raw.entriesEmpty === true) rawEntries = [];
-        if (rawEntries !== null && raw.entriesEmpty === true) {
+        // Capture presence BEFORE assigning [] for the flag-only case,
+        // or the both-present check below always fires on valid books.
+        var entriesPresent = rawEntries !== null;
+        if (!entriesPresent && raw.entriesEmpty === true) rawEntries = [];
+        if (entriesPresent && raw.entriesEmpty === true) {
             dropped.coercions++;
             err('entries: entries and entriesEmpty both present, flag ignored');
         }
@@ -1333,14 +1339,14 @@ function renderTrialBalance(state = computeAccountingState()) {
     const tfoot = document.getElementById('trial-balance-tfoot');
     const badge = document.getElementById('trial-balance-badge');
 
-    const isBalanced = !state.hasDiscrepancy && Math.abs(state.tbTotalDebitBal - state.tbTotalCreditBal) < 0.01;
+    const isBalanced = !state.hasDiscrepancy && mmSidesEqual(state.tbTotalDebitBal, state.tbTotalCreditBal);
     if (isBalanced) {
         badge.className = 'px-4 py-2 rounded-xl text-sm font-extrabold flex items-center gap-2 bg-pine-100 text-pine-800 border border-pine-300';
         badge.innerHTML = `<i class="fa-solid fa-circle-check"></i><span>Trial Balance 100% Balanced ✓</span>`;
     } else {
         const diff = Math.abs(state.tbTotalDebitBal - state.tbTotalCreditBal);
         badge.className = 'px-4 py-2 rounded-xl text-sm font-extrabold flex items-center gap-2 bg-rose-100 text-rose-800 border border-rose-300';
-        badge.innerHTML = diff >= 0.01
+        badge.innerHTML = diff >= 0.005
             ? `<i class="fa-solid fa-triangle-exclamation"></i><span>Difference of ${formatMoney(diff)}</span>`
             : `<i class="fa-solid fa-triangle-exclamation"></i><span>Discrepancy: flagged records (invalid, unknown-account, wash, sub-cent or opening-balance)</span>`;
     }
@@ -1741,7 +1747,7 @@ function renderDashboard(state = computeAccountingState()) {
         },
         {
             title: 'Accounting Balance Status',
-            value: state.isSystemBalanced ? 'Balanced 100% ✓' : 'Unbalanced ✗',
+            value: state.isSystemBalanced ? 'Balanced 100% ✓' : (mmSidesEqual(state.tbTotalDebitBal, state.tbTotalCreditBal) && mmSidesEqual(state.totalAssets, state.totalLiabilitiesAndEquity) ? 'Discrepancy ⚠' : 'Unbalanced ✗'),
             sub: `Posted Entries: ${entries.length}`,
             icon: 'fa-scale-balanced',
             accent: state.isSystemBalanced ? '#0E5B45' : '#B3402E'
@@ -2772,9 +2778,21 @@ function renderIncomeStatement(state = computeAccountingState()) {
 // ---------------------------------------------------------------------
 // RENDER TAB 6: BALANCE SHEET
 // ---------------------------------------------------------------------
+// Equation equality is purely arithmetic (rounded to cents); a flagged
+// discrepancy (wash/sub-cent/contra/opening/unknown) is a separate signal
+// and must never make an equal equation read as "sides are not equal".
+function mmSidesEqual(a, b) { return Math.abs(a - b) < 0.005; }
+function mmDiscrepancyNote(state) {
+    const reasons = [];
+    if (state.openingImbalance >= 0.005) reasons.push('opening balances do not net to zero');
+    if (Math.abs(state.grandTotalJournalDebit - state.grandTotalJournalCredit) >= 0.005) reasons.push('journal debits and credits differ');
+    if (state.discrepancyCount > 0) reasons.push(state.discrepancyCount + ' flagged record(s): invalid, unknown-account, wash, sub-cent, contra or statement mismatch');
+    return reasons.length ? 'Discrepancy flagged elsewhere: ' + reasons.join('; ') + '.' : '';
+}
 function renderBalanceSheet(state = computeAccountingState()) {
     const banner = document.getElementById('bs-equation-banner');
-    const isBalanced = !state.hasDiscrepancy && Math.abs(state.totalAssets - state.totalLiabilitiesAndEquity) < 0.01;
+    const bsDiff = Math.abs(state.totalAssets - state.totalLiabilitiesAndEquity);
+    const isBalanced = mmSidesEqual(state.totalAssets, state.totalLiabilitiesAndEquity);
 
     if (isBalanced) {
         banner.className = 'mm-equation'; banner.style.cssText = 'background:var(--pine-ink);color:#F7F4EE;box-shadow:var(--shadow-lift)';
@@ -2783,7 +2801,7 @@ function renderBalanceSheet(state = computeAccountingState()) {
                 <i class="fa-solid fa-circle-check text-2xl text-pine-600"></i>
                 <div>
                     <div class="font-extrabold text-sm">Accounting Equation Balanced (Assets = Liabilities + Shareholders' Equity)</div>
-                    <div class="text-xs text-pine-700">Net Profit from the Income Statement is automatically retained within Shareholders' Equity.</div>
+                    <div class="text-xs text-pine-700">${state.hasDiscrepancy ? esc(mmDiscrepancyNote(state)) : "Net Profit from the Income Statement is automatically retained within Shareholders' Equity."}</div>
                 </div>
             </div>
             <div class="font-extrabold text-sm tabular-nums bg-white px-4 py-1.5 rounded-xl border border-pine-200">
@@ -2797,7 +2815,7 @@ function renderBalanceSheet(state = computeAccountingState()) {
                 <i class="fa-solid fa-triangle-exclamation text-2xl text-rose-600"></i>
                 <div class="font-extrabold text-sm">Warning: Balance Sheet sides are not equal!</div>
             </div>
-            <div class="font-extrabold text-sm tabular-nums">Difference: ${formatMoney(Math.abs(state.totalAssets - state.totalLiabilitiesAndEquity))}</div>
+            <div class="font-extrabold text-sm tabular-nums">Difference: ${formatMoney(bsDiff)}</div>
         `;
     }
 
