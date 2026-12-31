@@ -915,7 +915,8 @@ function computeAccountingState() {
     // / duplicate-code accounts; statement that does not match the
     // category (Revenue/Expenses -> Income Statement, else Balance
     // Sheet); normalBalance flipped vs the category default
-    // (Assets/Expenses Debit, Liabilities/Equity/Revenue Credit);
+    // (Assets/Expenses Debit, Liabilities/Equity/Revenue Credit),
+    // except recognised contra accounts (see MM_CONTRA_PATTERNS);
     // wash entries (same account debited AND credited in one entry,
     // incl. both sides on one line); sub-cent amounts; unbalanced or
     // zero entries; negative/non-finite amounts; opening balances
@@ -937,8 +938,41 @@ function computeAccountingState() {
     // keeps a finite one from imported/cloud books.
     const MM_CATEGORIES = ['Assets', 'Liabilities', 'Equity', 'Revenue', 'Expenses'];
     const MM_DEFAULT_NORMAL = { Assets: 'Debit', Expenses: 'Debit', Liabilities: 'Credit', Equity: 'Credit', Revenue: 'Credit' };
-    const isSubCent = v => Math.abs(v * 100 - Math.round(v * 100)) > 1e-6;
+    // Sub-cent = not representable in whole cents. Tolerance scales
+    // with magnitude so binary float error on large exact-cent amounts
+    // (e.g. 816,000.00) never false-flags, while a real fraction of a
+    // cent (816,000.001) still does.
+    const isSubCent = v => Math.abs(v * 100 - Math.round(v * 100)) > Math.max(1e-6, Math.abs(v) * 1e-13);
     let discrepancyCount = 0;
+    const discrepancyReasons = [];
+    const flag = reason => {
+        discrepancyCount++;
+        if (discrepancyReasons.length < 50) discrepancyReasons.push(reason);
+    };
+    const accLabel = acc => `${acc?.code ?? '?'} ${acc?.name ?? '(unnamed account)'}`;
+    const entryLabel = entry => `entry ${entry?.id ?? '(no id)'}${entry?.date ? ' (' + entry.date + ')' : ''}`;
+    const rawAmt = v => {
+        const n = Number(v);
+        return Number.isFinite(n) ? String(n) : JSON.stringify(v ?? null);
+    };
+    // Legitimate contra accounts carry the opposite normal balance by
+    // design and must NOT flag: Accumulated Depreciation (credit
+    // Assets), Allowance for Doubtful Accounts, Sales Returns /
+    // Discounts (debit Revenue), Purchase Returns (credit Expenses),
+    // Treasury Stock / Owner's Drawings (debit Equity), Discount on
+    // Bonds Payable (debit Liabilities). Templates have no contra
+    // subCategory, so recognise by subCategory text or account name.
+    const MM_CONTRA_PATTERNS = {
+        Assets: /accumulated (depreciation|amorti[sz]ation)|allowance for (doubtful|bad)|provision for doubtful|contra/i,
+        Liabilities: /discount on (bonds|notes) payable|contra/i,
+        Equity: /treasury (stock|shares)|drawings|contra/i,
+        Revenue: /sales returns|returns and allowances|sales discounts?|contra/i,
+        Expenses: /purchase returns|returns and allowances|purchase discounts?|contra/i
+    };
+    const isContraAccount = acc => {
+        const pat = MM_CONTRA_PATTERNS[acc?.category];
+        return !!pat && (pat.test(String(acc?.name ?? '')) || /contra/i.test(String(acc?.subCategory ?? '')));
+    };
     let openingDebitTotal = 0;
     let openingCreditTotal = 0;
     const accountMap = Object.create(null);
@@ -948,28 +982,29 @@ function computeAccountingState() {
     let runningExp = 0;
     let runningAssets = 0;
     let runningLiabilities = 0;
-    (Array.isArray(accounts) ? accounts : []).forEach(acc => {
-        if (!acc || typeof acc !== 'object') { discrepancyCount++; return; }
-        if (Object.prototype.hasOwnProperty.call(accountMap, acc.code)) discrepancyCount++;
+    (Array.isArray(accounts) ? accounts : []).forEach((acc, accIdx) => {
+        if (!acc || typeof acc !== 'object') { flag(`account[${accIdx}]: not an object`); return; }
+        if (Object.prototype.hasOwnProperty.call(accountMap, acc.code)) flag(`${accLabel(acc)}: duplicate account code ${acc.code}`);
         const categoryOk = MM_CATEGORIES.includes(acc.category);
-        if (!categoryOk) discrepancyCount++;
+        if (!categoryOk) flag(`${accLabel(acc)}: invalid category ${JSON.stringify(acc.category ?? null)}`);
         const normalOk = acc.normalBalance === 'Debit' || acc.normalBalance === 'Credit';
-        if (!normalOk) discrepancyCount++;
+        if (!normalOk) flag(`${accLabel(acc)}: invalid normal balance ${JSON.stringify(acc.normalBalance ?? null)}`);
         if (categoryOk) {
             const expectedStatement = (acc.category === 'Revenue' || acc.category === 'Expenses')
                 ? 'Income Statement' : 'Balance Sheet';
-            if (acc.statement !== expectedStatement) discrepancyCount++;
-            if (normalOk && acc.normalBalance !== MM_DEFAULT_NORMAL[acc.category]) discrepancyCount++;
+            if (acc.statement !== expectedStatement) flag(`${accLabel(acc)}: statement ${JSON.stringify(acc.statement ?? null)} does not match category ${acc.category} (expected ${expectedStatement})`);
+            if (normalOk && acc.normalBalance !== MM_DEFAULT_NORMAL[acc.category] && !isContraAccount(acc))
+                flag(`${accLabel(acc)}: ${acc.category} account has ${acc.normalBalance} normal balance (expected ${MM_DEFAULT_NORMAL[acc.category]}; not a recognised contra account)`);
         }
         let openingBalance = 0;
         if (acc.openingBalance !== undefined && acc.openingBalance !== null) {
             const rawOpening = (typeof acc.openingBalance === 'number'
                 || (typeof acc.openingBalance === 'string' && acc.openingBalance.trim() !== ''))
                 ? Number(acc.openingBalance) : NaN;
-            if (!Number.isFinite(rawOpening)) discrepancyCount++;
+            if (!Number.isFinite(rawOpening)) flag(`${accLabel(acc)}: opening balance ${JSON.stringify(acc.openingBalance)} is not a finite number`);
             else {
                 openingBalance = rawOpening;
-                if (isSubCent(openingBalance)) discrepancyCount++;
+                if (isSubCent(openingBalance)) flag(`${accLabel(acc)}: opening balance ${rawAmt(openingBalance)} has a fraction of a cent`);
             }
         }
         // Opening on the debit side, signed: Debit-normal positive
@@ -993,7 +1028,7 @@ function computeAccountingState() {
         };
     });
     const openingImbalance = Math.abs(openingDebitTotal - openingCreditTotal);
-    if (openingImbalance >= 0.01) discrepancyCount++;
+    if (openingImbalance >= 0.005) flag(`opening balances do not net to zero: debits ${formatMoney(openingDebitTotal)} vs credits ${formatMoney(openingCreditTotal)}, imbalance ${rawAmt(Math.round(openingImbalance * 10000) / 10000)}`);
 
     const sortedEntries = [...(Array.isArray(entries) ? entries : [])]
         .sort((a, b) => String(a?.date ?? '').localeCompare(String(b?.date ?? '')) || String(a?.id ?? '').localeCompare(String(b?.id ?? '')));
@@ -1015,10 +1050,12 @@ function computeAccountingState() {
             const rawCredit = Number(line?.credit);
             if ((line?.debit !== undefined && line?.debit !== null && line?.debit !== '' && !Number.isFinite(rawDebit))
                 || (line?.credit !== undefined && line?.credit !== null && line?.credit !== '' && !Number.isFinite(rawCredit))
-                || rawDebit < 0 || rawCredit < 0) discrepancyCount++;
+                || rawDebit < 0 || rawCredit < 0)
+                flag(`${entryLabel(entry)}, account ${line?.accountCode ?? '?'}: invalid/negative amount (debit ${JSON.stringify(line?.debit ?? null)}, credit ${JSON.stringify(line?.credit ?? null)})`);
             const debit = Number.isFinite(rawDebit) && rawDebit > 0 ? rawDebit : 0;
             const credit = Number.isFinite(rawCredit) && rawCredit > 0 ? rawCredit : 0;
-            if ((debit > 0 && isSubCent(debit)) || (credit > 0 && isSubCent(credit))) discrepancyCount++;
+            if (debit > 0 && isSubCent(debit)) flag(`${entryLabel(entry)}, account ${line?.accountCode ?? '?'}: debit ${rawAmt(debit)} has a fraction of a cent`);
+            if (credit > 0 && isSubCent(credit)) flag(`${entryLabel(entry)}, account ${line?.accountCode ?? '?'}: credit ${rawAmt(credit)} has a fraction of a cent`);
             grandTotalJournalDebit += debit;
             grandTotalJournalCredit += credit;
             entryDebit += debit;
@@ -1051,16 +1088,18 @@ function computeAccountingState() {
                     runningBalance: acc.netBalance
                 });
             } else {
-                discrepancyCount++; // line points at an account that does not exist
+                flag(`${entryLabel(entry)}: line points at unknown account ${line?.accountCode ?? '?'}`);
             }
         });
         // Wash: one account both debited and credited in this entry
         // (two lines, or both sides of a single line) nets to nothing
         // real and must not let the books read Balanced.
-        Object.values(washByAccount).forEach(w => {
-            if (w.debit > 0 && w.credit > 0) discrepancyCount++;
+        Object.entries(washByAccount).forEach(([code, w]) => {
+            if (w.debit > 0 && w.credit > 0)
+                flag(`${entryLabel(entry)}: wash — account ${code}${accountMap[code] ? ' ' + accountMap[code].name : ''} is both debited ${formatMoney(w.debit)} and credited ${formatMoney(w.credit)} in the same entry`);
         });
-        if (entryDebit <= 0 || Math.abs(entryDebit - entryCredit) >= 0.01) discrepancyCount++;
+        if (entryDebit <= 0) flag(`${entryLabel(entry)}: zero/empty entry (debits ${formatMoney(entryDebit)}, credits ${formatMoney(entryCredit)})`);
+        else if (Math.abs(entryDebit - entryCredit) >= 0.005) flag(`${entryLabel(entry)}: unbalanced — debits ${formatMoney(entryDebit)} vs credits ${formatMoney(entryCredit)}, difference ${rawAmt(Math.round(Math.abs(entryDebit - entryCredit) * 10000) / 10000)}`);
 
         dateSnapshots[entry.date] = {
             date: entry.date,
@@ -1152,8 +1191,7 @@ function computeAccountingState() {
 
     const cashBalance = accountMap['101'] ? (accountMap['101'].debitBalance - accountMap['101'].creditBalance) : 0;
     const hasDiscrepancy = discrepancyCount > 0
-        || openingImbalance >= 0.01
-        || Math.abs(grandTotalJournalDebit - grandTotalJournalCredit) >= 0.01;
+        || Math.abs(grandTotalJournalDebit - grandTotalJournalCredit) >= 0.005;
     const isSystemBalanced = !hasDiscrepancy
         && Math.abs(tbTotalDebitBal - tbTotalCreditBal) < 0.01 && Math.abs(totalAssets - totalLiabilitiesAndEquity) < 0.01;
 
@@ -1200,6 +1238,7 @@ function computeAccountingState() {
         roa,
         cashBalance,
         discrepancyCount,
+        discrepancyReasons,
         hasDiscrepancy,
         isSystemBalanced
     };
@@ -1348,7 +1387,7 @@ function renderTrialBalance(state = computeAccountingState()) {
         badge.className = 'px-4 py-2 rounded-xl text-sm font-extrabold flex items-center gap-2 bg-rose-100 text-rose-800 border border-rose-300';
         badge.innerHTML = diff >= 0.005
             ? `<i class="fa-solid fa-triangle-exclamation"></i><span>Difference of ${formatMoney(diff)}</span>`
-            : `<i class="fa-solid fa-triangle-exclamation"></i><span>Discrepancy: flagged records (invalid, unknown-account, wash, sub-cent or opening-balance)</span>`;
+            : `<i class="fa-solid fa-triangle-exclamation"></i><span>Discrepancy: ${esc(mmDiscrepancyReasonsText(state))}</span>`;
     }
 
     tbody.innerHTML = Object.values(state.accountMap).map(acc => `
@@ -1748,7 +1787,7 @@ function renderDashboard(state = computeAccountingState()) {
         {
             title: 'Accounting Balance Status',
             value: state.isSystemBalanced ? 'Balanced 100% ✓' : (mmSidesEqual(state.tbTotalDebitBal, state.tbTotalCreditBal) && mmSidesEqual(state.totalAssets, state.totalLiabilitiesAndEquity) ? 'Discrepancy ⚠' : 'Unbalanced ✗'),
-            sub: `Posted Entries: ${entries.length}`,
+            sub: state.hasDiscrepancy ? mmDiscrepancyReasonsText(state, 1) : `Posted Entries: ${entries.length}`,
             icon: 'fa-scale-balanced',
             accent: state.isSystemBalanced ? '#0E5B45' : '#B3402E'
         }
@@ -2782,12 +2821,18 @@ function renderIncomeStatement(state = computeAccountingState()) {
 // discrepancy (wash/sub-cent/contra/opening/unknown) is a separate signal
 // and must never make an equal equation read as "sides are not equal".
 function mmSidesEqual(a, b) { return Math.abs(a - b) < 0.005; }
+function mmDiscrepancyReasonsText(state, max = 3) {
+    const reasons = [...(state.discrepancyReasons || [])];
+    if (!reasons.length && Math.abs(state.grandTotalJournalDebit - state.grandTotalJournalCredit) >= 0.005)
+        reasons.push(`journal debits ${formatMoney(state.grandTotalJournalDebit)} and credits ${formatMoney(state.grandTotalJournalCredit)} differ by ${formatMoney(Math.abs(state.grandTotalJournalDebit - state.grandTotalJournalCredit))}`);
+    if (!reasons.length) return '';
+    const shown = reasons.slice(0, max).join('; ');
+    const more = state.discrepancyCount > max ? ` (+${state.discrepancyCount - max} more)` : '';
+    return shown + more;
+}
 function mmDiscrepancyNote(state) {
-    const reasons = [];
-    if (state.openingImbalance >= 0.005) reasons.push('opening balances do not net to zero');
-    if (Math.abs(state.grandTotalJournalDebit - state.grandTotalJournalCredit) >= 0.005) reasons.push('journal debits and credits differ');
-    if (state.discrepancyCount > 0) reasons.push(state.discrepancyCount + ' flagged record(s): invalid, unknown-account, wash, sub-cent, contra or statement mismatch');
-    return reasons.length ? 'Discrepancy flagged elsewhere: ' + reasons.join('; ') + '.' : '';
+    const text = mmDiscrepancyReasonsText(state);
+    return text ? 'Discrepancy: ' + text + '.' : '';
 }
 function renderBalanceSheet(state = computeAccountingState()) {
     const banner = document.getElementById('bs-equation-banner');
