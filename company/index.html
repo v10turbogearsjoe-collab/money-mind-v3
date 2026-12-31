@@ -4,11 +4,11 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Money Mind — Integrated Accounting Cycle & Executive Dashboard</title>
-    <link rel="icon" type="image/svg+xml" href="../assets/logo.svg">
+    <link rel="icon" type="image/svg+xml" href="../assets/logo.svg?v=20261231f">
     <!-- Tailwind CSS -->
     <script src="../assets/tailwind.js"></script>
     <!-- Google Fonts: Inter -->
-    <link href="../assets/fonts.css?v=20261231d" rel="stylesheet">
+    <link href="../assets/fonts.css?v=20261231f" rel="stylesheet">
     <!-- Chart.js -->
     <script defer src="../assets/chart.umd.js"></script>
     <!-- QRCode.js for Scannable Dashboard QR Code -->
@@ -18,7 +18,7 @@
     <script defer src="../assets/firebase-database-compat.js"></script>
     <script defer src="../assets/firebase-auth-compat.js"></script>
     <!-- Font Awesome Icons -->
-    <link rel="stylesheet" href="../assets/design.css?v=20261231d">
+    <link rel="stylesheet" href="../assets/design.css?v=20261231f">
 
     <script>
         tailwind.config = {
@@ -47,7 +47,7 @@
         <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-stone-200 transform transition-all">
             <div class="flex items-center justify-between border-b border-stone-100 pb-3 mb-4">
                 <div class="flex items-center gap-2.5">
-                    <div class="mm-logo-mark" style="width:40px;height:40px"><svg class="mm-mark" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#0E5B45"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#B98A2F"/></svg></div>
+                    <div class="mm-logo-mark" style="width:40px;height:40px"><svg class="mm-mark" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#1D4E6B"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#A63D2A"/></svg></div>
                     <div>
                         <span class="text-[11px] font-extrabold uppercase tracking-wider text-pine-600 block">Money Mind</span>
                         <h3 class="text-base font-extrabold text-stone-800">Scan to View Dashboard</h3>
@@ -64,9 +64,9 @@
 
             <!-- QR Code Display Box -->
             <div class="flex flex-col items-center justify-center p-5 rounded-2xl border-2 border-dashed border-pine-200 mb-4">
-                <div id="qrcode-canvas-container" class="bg-white p-3.5 rounded-xl shadow-md border border-stone-100 flex items-center justify-center min-h-[316px] min-w-[316px]"></div>
+                <div id="qrcode-canvas-container" class="bg-white p-3.5 rounded-xl shadow-md border border-stone-100 flex items-center justify-center"></div>
                 <div class="mt-3 flex items-center gap-1.5 text-xs font-extrabold text-pine-800">
-                    <svg class="mm-mark mm-mark-sm" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#0E5B45"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#B98A2F"/></svg>
+                    <svg class="mm-mark mm-mark-sm" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#1D4E6B"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#A63D2A"/></svg>
                     <span>Money Mind — Live Dashboard Access</span>
                 </div>
                 <div id="qr-countdown" class="mt-1.5 flex items-center gap-1.5 text-xs font-extrabold text-brass-600">
@@ -123,7 +123,7 @@
             <div class="flex flex-wrap items-center justify-between py-3.5 gap-4">
                 <!-- Brand & Editable Company Name / Subtitle -->
                 <div class="mm-brand-row">
-                    <div class="mm-logo-mark"><svg class="mm-mark" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#0E5B45"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#B98A2F"/></svg></div>
+                    <div class="mm-logo-mark"><svg class="mm-mark" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#1D4E6B"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#A63D2A"/></svg></div>
                     <div>
                         <div class="mm-wordmark">Money Mind</div>
                         <div class="mm-wordmark-sub">Ledger · Est. 2026</div>
@@ -240,6 +240,11 @@
                 <button data-tab="accounts" class="tab-btn" aria-label="Chart of Accounts">
                     <i class="fa-solid fa-sitemap"></i>
                     <span>Accounts</span>
+                </button>
+                <div class="mm-nav-label">Account</div>
+                <button data-tab="profile" class="tab-btn" aria-label="Profile and Security">
+                    <span>Profile</span>
+                    <span id="nav-profile-badge" class="mm-nav-badge hidden" aria-label="Action needed">!</span>
                 </button>
             </div>
         </div>
@@ -754,12 +759,96 @@
             </div>
         </section>
 
+
+        <!-- TAB 8: PROFILE & SECURITY -->
+        <section id="view-profile" class="tab-view hidden space-y-6">
+            <div class="mm-hero mm-ruled-dark">
+                <div class="mm-hero-copy">
+                    <span class="eyebrow">Account</span>
+                    <h2>Profile &amp; security.</h2>
+                    <p class="mm-profile-hero-sub">Signed in as <b id="mm-profile-email">…</b></p>
+                </div>
+            </div>
+
+            <div class="mm-panel mm-profile-panel">
+                <div class="mm-panel-head"><div>
+                    <div class="mm-panel-title">Your account</div>
+                    <p class="mm-panel-sub">Identity and workspace controls</p>
+                </div></div>
+                <dl class="mm-profile-facts">
+                    <div><dt>Email</dt><dd id="mm-profile-email-2">…</dd></div>
+                    <div><dt>Email verified</dt><dd id="mm-profile-verified">…</dd></div>
+                    <div><dt>Edition / role</dt><dd id="mm-profile-role">…</dd></div>
+                    <div><dt>Account created</dt><dd id="mm-profile-created">…</dd></div>
+                    <div><dt>Last sign-in</dt><dd id="mm-profile-last">…</dd></div>
+                </dl>
+                <div id="mm-profile-controls" class="mm-profile-controls"></div>
+                <p class="mm-profile-note">History, invite code, members, quarantine review and log out live here now — nothing floats over your books.</p>
+            </div>
+
+            <div class="mm-panel mm-profile-panel">
+                <div class="mm-panel-head"><div>
+                    <div class="mm-panel-title">Change password</div>
+                    <p class="mm-panel-sub">Your current password is required</p>
+                </div></div>
+                <form id="mm-pw-form" class="mm-profile-form" autocomplete="off">
+                    <label>Current password
+                        <input id="mm-pw-current" type="password" required autocomplete="current-password">
+                    </label>
+                    <label>New password (at least 8 characters)
+                        <input id="mm-pw-new" type="password" required minlength="8" autocomplete="new-password">
+                    </label>
+                    <label>Repeat new password
+                        <input id="mm-pw-confirm" type="password" required minlength="8" autocomplete="new-password">
+                    </label>
+                    <div id="mm-pw-msg" class="mm-profile-msg" role="alert"></div>
+                    <button type="submit" class="mm-profile-btn">Change password</button>
+                    <button type="button" id="mm-pw-reset" class="mm-profile-link">Email me a password reset link instead</button>
+                </form>
+            </div>
+
+            <div class="mm-panel mm-profile-panel">
+                <div class="mm-panel-head"><div>
+                    <div class="mm-panel-title">Change email</div>
+                    <p class="mm-panel-sub">A verification link goes to the new address; the change applies only after you click it</p>
+                </div></div>
+                <form id="mm-em-form" class="mm-profile-form" autocomplete="off">
+                    <label>Current password
+                        <input id="mm-em-current" type="password" required autocomplete="current-password">
+                    </label>
+                    <label>New email address
+                        <input id="mm-em-new" type="email" required autocomplete="email">
+                    </label>
+                    <div id="mm-em-msg" class="mm-profile-msg" role="alert"></div>
+                    <button type="submit" class="mm-profile-btn">Send verification to new email</button>
+                </form>
+            </div>
+
+            <div class="mm-panel mm-profile-panel mm-danger-panel">
+                <div class="mm-panel-head"><div>
+                    <div class="mm-panel-title">Delete account</div>
+                    <p class="mm-panel-sub" id="mm-delete-sub">Permanent. This cannot be undone.</p>
+                </div></div>
+                <div class="mm-profile-form">
+                    <p class="mm-profile-note" id="mm-delete-note">Deleting removes your sign-in account and your private books, history and audit records. Export anything you need first (CSV export). Shared company books are not deleted.</p>
+                    <label>Current password
+                        <input id="mm-del-current" type="password" autocomplete="current-password">
+                    </label>
+                    <label>Type DELETE to confirm
+                        <input id="mm-del-type" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="DELETE">
+                    </label>
+                    <div id="mm-del-msg" class="mm-profile-msg" role="alert"></div>
+                    <button type="button" id="mm-del-btn" class="mm-profile-btn mm-danger-btn">Delete my account permanently</button>
+                </div>
+            </div>
+        </section>
+
     </main>
 
     <!-- Footer -->
     <footer class="no-print" style="padding:20px 28px">
         <div class="flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-stone-500" style="max-width:1240px;margin:0 auto">
-            <div class="flex items-center gap-2"><svg class="mm-mark mm-mark-sm" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#0E5B45"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#B98A2F"/></svg><span class="mm-footer-word">Money Mind</span> · <span class="company-name-ref font-bold text-pine-800">Horizon Trading & Supplies Co.</span> — Interactive Accounting System</div>
+            <div class="flex items-center gap-2"><svg class="mm-mark mm-mark-sm" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#1D4E6B"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#A63D2A"/></svg><span class="mm-footer-word">Money Mind</span> · <span class="company-name-ref font-bold text-pine-800">Horizon Trading & Supplies Co.</span> — Interactive Accounting System</div>
             <div class="flex items-center gap-3">
                 <button type="button" onclick="toggleQrModal(true)" class="text-pine-700 hover:text-pine-900 font-bold inline-flex items-center gap-1 underline">
                     <i class="fa-solid fa-qrcode"></i> Customer Dashboard QR
@@ -774,8 +863,8 @@
     <!-- ===================================================================== -->
     <!-- APPLICATION LOGIC (JAVASCRIPT)                                        -->
     <!-- ===================================================================== -->
-    <script defer src="../app.js?v=20261231d"></script>
-    <script defer src="../assets/motion.js?v=20261231d"></script>
-<script defer src="mm-cloud.js?v=20261231d" data-edition="company"></script>
+    <script defer src="../app.js?v=20261231f"></script>
+    <script defer src="../assets/motion.js?v=20261231f"></script>
+<script defer src="mm-cloud.js?v=20261231f" data-edition="company"></script>
 </body>
 </html>

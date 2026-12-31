@@ -12,7 +12,8 @@
     trial: ['Trial Balance', 'Totals & net balances, verified equal'],
     income: ['Income Statement', 'Profit & loss for the period'],
     balance: ['Balance Sheet', 'Statement of financial position'],
-    accounts: ['Chart of Accounts', 'Every account in the books']
+    accounts: ['Chart of Accounts', 'Every account in the books'],
+    profile: ['Profile & Security', 'Your account, password and workspace controls']
   };
 
   /* Stretchy pill: overshoot scale along travel axis, then snap.
@@ -164,10 +165,13 @@
       if (label) label.style.display = mobile ? 'none' : '';
     }
     menu.innerHTML = '';
-    [['qr', 'fa-qrcode', 'Share live dashboard QR'],
+    [['profile', '', 'Profile & Security'],
+     ['qr', 'fa-qrcode', 'Share live dashboard QR'],
      ['csv', 'fa-file-csv', 'Export journal to CSV'],
      ['print', 'fa-print', 'Print current report']].forEach(function (item) {
-      var src = document.querySelector('[data-mm-action="' + item[0] + '"]');
+      var src = item[0] === 'profile'
+        ? document.querySelector('.tab-btn[data-tab="profile"]')
+        : document.querySelector('[data-mm-action="' + item[0] + '"]');
       if (!src) return;
       var b = document.createElement('button');
       b.type = 'button';
@@ -181,31 +185,86 @@
     });
   }
 
-  /* ---------- Offline state ---------- */
+  /* ---------- Offline state ----------
+     False-positive fix: Firebase .info/connected starts false on
+     every load until the socket connects, and navigator.onLine can
+     flap on mobile. The banner now shows only for a SUSTAINED loss:
+     browser offline event, or RTDB disconnected for 8s after having
+     connected once (20s grace if it never connected). Wording says
+     connection paused, not "you are offline", when the browser is
+     online but the database socket is down. (2026-12-31: the banner
+     also LOOKED stuck on mobile while connected — design.css hid it
+     with translateY(-80px), a top-hide, while the mobile rule moved
+     it to bottom:92px, so "hidden" sat on screen. Fixed in CSS with
+     opacity/visibility + a downward mobile hide.) */
   function initOffline() {
     var bar = document.createElement('div');
     bar.id = 'mm-offline';
     bar.className = 'no-print';
     bar.setAttribute('role', 'status');
-    bar.innerHTML = '<i class="fa-solid fa-wifi"></i><span>You are offline — changes save on this device and sync when you reconnect.</span>';
+    bar.innerHTML = '<span id="mm-offline-text">Connection paused \u2014 changes save on this device and sync when reconnected.</span>';
     document.body.appendChild(bar);
-    function sync() { bar.classList.toggle('show', !navigator.onLine); }
-    window.addEventListener('offline', sync);
-    window.addEventListener('online', sync);
-    sync();
-    /* Firebase connection state, when the SDK is present */
+    var browserOnline = navigator.onLine !== false;
+    var dbConnected = null;      /* null = unknown yet */
+    var everConnected = false;
+    var downSince = null;
+    var timer = null;
+    function render() {
+      var show = false;
+      if (!browserOnline) show = true;
+      else if (dbConnected === false && downSince) {
+        var grace = everConnected ? 8000 : 20000;
+        show = (Date.now() - downSince) >= grace;
+      }
+      var txt = document.getElementById('mm-offline-text');
+      if (txt) txt.textContent = !browserOnline
+        ? 'You are offline \u2014 changes save on this device and sync when you reconnect.'
+        : 'Connection paused \u2014 changes save on this device and sync when reconnected.';
+      bar.classList.toggle('show', show);
+      bar.setAttribute('aria-hidden', show ? 'false' : 'true');
+      window.mmConnectionState = !browserOnline ? 'browser-offline'
+        : dbConnected === true ? 'connected'
+        : dbConnected === false ? (show ? 'paused' : 'connecting') : 'unknown';
+    }
+    function nudgeReconnect() {
+      /* Background tabs / locked phones drop the RTDB socket; that is
+         normal, not an outage. On return, ask Firebase to reconnect
+         and restart the grace clock instead of instantly accusing. */
+      try {
+        if (window.firebase && firebase.apps && firebase.apps.length && firebase.database) {
+          firebase.database().goOnline();
+        }
+      } catch (e) { /* presentation only */ }
+      if (dbConnected === false) downSince = Date.now();
+      arm();
+    }
+    function arm() {
+      clearTimeout(timer);
+      if (browserOnline && dbConnected === false && downSince) {
+        var grace = everConnected ? 8000 : 20000;
+        var wait = Math.max(0, grace - (Date.now() - downSince));
+        timer = setTimeout(render, wait + 50);
+      }
+      render();
+    }
+    window.addEventListener('offline', function () { browserOnline = false; arm(); });
+    window.addEventListener('online', function () { browserOnline = true; nudgeReconnect(); });
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) nudgeReconnect(); });
+    arm();
     var tries = 0;
     (function hookFirebase() {
       try {
-        if (window.firebase && firebase.apps && firebase.apps.length) {
-        firebase.database().ref('.info/connected').on('value', function (snap) {
-          if (snap.val() === false && navigator.onLine) bar.classList.add('show');
-          else if (navigator.onLine) bar.classList.remove('show');
-        });
+        if (window.firebase && firebase.apps && firebase.apps.length && firebase.database) {
+          firebase.database().ref('.info/connected').on('value', function (snap) {
+            var v = snap.val() === true;
+            if (v) { everConnected = true; dbConnected = true; downSince = null; }
+            else { if (dbConnected !== false) downSince = Date.now(); dbConnected = false; }
+            arm();
+          });
           return;
         }
       } catch (e) { /* presentation only */ }
-      if (++tries < 8) setTimeout(hookFirebase, 1200);
+      if (++tries < 20) setTimeout(hookFirebase, 1200);
     })();
   }
 
@@ -235,7 +294,7 @@
   function watchKpis() {
     var grid = document.getElementById('kpi-grid');
     if (!grid) return;
-    if (!grid.children.length) grid.innerHTML = '<div class="mm-skeleton mm-skeleton-mark"><svg class="mm-mark" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#0E5B45"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#B98A2F"/></svg></div>' + '<div class="mm-skeleton"></div>'.repeat(3);
+    if (!grid.children.length) grid.innerHTML = '<div class="mm-skeleton mm-skeleton-mark"><svg class="mm-mark" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#1D4E6B"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#A63D2A"/></svg></div>' + '<div class="mm-skeleton"></div>'.repeat(3);
     var obs = new MutationObserver(function () {
       if (counting) return;
       grid.querySelectorAll('.mm-kpi-value').forEach(countUp);
@@ -364,7 +423,7 @@
       moveIndicator(); moveVisitorIndicator(); moveSegIndicator(); syncGlassMenu(); relocateControls();
     });
 
-    var NAV_ORDER = ['dashboard', 'journal', 'ledger', 'trial', 'income', 'balance', 'accounts'];
+    var NAV_ORDER = ['dashboard', 'journal', 'ledger', 'trial', 'income', 'balance', 'accounts', 'profile'];
     var prevTabIdx = 0;
     if (typeof window.switchTab === 'function') {
       var origSwitch = window.switchTab;

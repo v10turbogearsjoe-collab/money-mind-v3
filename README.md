@@ -1,7 +1,7 @@
 # Money Mind v3 (NEW Firebase project — config placeholder, see Setup)
 - `/` multi-user edition: every account has private books. `/company/` company edition: one shared workspace (first account = admin, shows an invite code bottom-right; staff sign up with it).
 - `dashboard.html` needs no login: scan the QR from the main page. The link works for 30 minutes and shows live numbers.
-4
+
 ## Setup
 1. Create a NEW Firebase project for v3 (do not reuse the v1/v2 project). Paste its web config into the REPLACE_ME `FIREBASE_CONFIG` object at the top of `mm-cloud.js` AND `company/mm-cloud.js` (identical). Then Firebase console > Authentication > Sign-in method > Email/Password > Enable.
 2. Realtime Database > Rules > paste `database.rules.json` > Publish.
@@ -494,3 +494,46 @@ bound to the doc fp is detected by client content verification
 wrong-fp backup is UNVERIFIED by construction until the next
 commit; count/size/content-equality limits from earlier cycles are
 unchanged. Rules file is 217,956 bytes (< 256 KiB).
+
+## Cycle-7 must-fix (2026-12-21 re-audit cycle-4 HIGH)
+Validator ordering bug in app.js and dashboard.js (identical shared
+validator): the `accountsEmpty`/`entriesEmpty` handling assigned
+`rawAccounts = []` / `rawEntries = []` for the valid flag-only form
+(Firebase cannot store `[]`) BEFORE the both-present check, so the
+check `rawAccounts !== null && accountsEmpty` always fired on a valid
+flag-only book — counting a coercion drop and triggering a quarantine
+hold on clean empty books (e.g. the legacy 12-accounts/0-entries doc).
+Fix: capture `accountsPresent` / `entriesPresent` before the flag-only
+assignment and test presence, in both places in both files. Flag-only
+now validates with dropped 0; container+flag together is still exactly
+one counted coercion (rules forbid the pair); missing container with
+no flag is still malformed. Cache-bust for app.js/dashboard.js bumped
+to `?v=20261222a` in index.html, company/index.html, dashboard.html
+and company/dashboard.html (design.css/UI overhaul untouched).
+Regression simulation (real validator + mm-cloud adopt/canonicalDoc):
+flag-only dropped 0, each container+flag dropped 1, legacy 12/0
+no-versionKey adopt with no hold, empty and 12/0 save/reload with no
+hold, empty / empty-journal snapshot restore with no hold; the
+fully-empty-over-non-empty empty-book guard still blocks and holds by
+design. No push/deploy was done by the cycle-7 fix itself.
+Persisted phantom hold: a device that already stored a quarantine
+hold from that false coercion auto-clears it on enter/adopt
+(`tryAutoClearPhantomQuarantine` + pure
+`mmPhantomQuarantineDecision` in both mm-cloud.js copies, cache-bust
+`mm-cloud.js?v=20261222a`) ONLY when provably phantom: no
+incomplete-backup flag, a complete accumulated backup chain in which
+every node re-validates with the fixed validator at dropped=0 with
+raw records identical to canonical (extra allowlist-stripped fields
+fail), the newest backup's books match the current cloud books, the
+cloud doc itself re-validates clean, and no other live tab for the
+edition+uid could be quarantining real records concurrently
+(deferred with a toast; close the other tab and refresh). Sources
+that were never pure validator drops (empty/invalid cloud books,
+damaged local cache), real invalid records, empty books, and
+malformed/mismatched chains leave the hold for export/acknowledge.
+The backup is kept after auto-clear. Regression simulation (real
+validator/canonicalDoc/fingerprint/decision/wrapper/adopt extracted):
+45/45 — phantom single/chain/local-cache/type-switch/damaged-books
+clear; real invalid, coercion, extra-field, empty, incomplete,
+mismatch, malformed, and other-live-tab cases stay held. No
+push/deploy was done by this fix itself.

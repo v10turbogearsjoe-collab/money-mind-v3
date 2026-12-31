@@ -4,18 +4,18 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>Money Mind | Live Dashboard</title>
-    <link rel="icon" type="image/svg+xml" href="assets/logo.svg">
+    <link rel="icon" type="image/svg+xml" href="assets/logo.svg?v=20261231f">
     <!-- Tailwind CSS -->
     <script src="assets/tailwind.js"></script>
     <!-- Google Fonts: Inter -->
-    <link href="assets/fonts.css?v=20261231d" rel="stylesheet">
+    <link href="assets/fonts.css?v=20261231f" rel="stylesheet">
     <!-- Chart.js -->
     <script defer src="assets/chart.umd.js"></script>
     <!-- Firebase (cloud live sync for the QR dashboard) -->
     <script defer src="assets/firebase-app-compat.js"></script>
     <script defer src="assets/firebase-database-compat.js"></script>
     <!-- Font Awesome Icons -->
-    <link rel="stylesheet" href="assets/design.css?v=20261231d">
+    <link rel="stylesheet" href="assets/design.css?v=20261231f">
 
     <script>
         tailwind.config = {
@@ -42,7 +42,7 @@
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div class="flex flex-wrap items-center justify-between py-3.5 gap-4">
                 <div class="flex items-center gap-3.5 flex-1 min-w-[260px]">
-                    <div class="mm-logo-mark" style="width:48px;height:48px"><svg class="mm-mark" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#0E5B45"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#B98A2F"/></svg></div>
+                    <div class="mm-logo-mark" style="width:48px;height:48px"><svg class="mm-mark" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#1D4E6B"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#A63D2A"/></svg></div>
                     <div class="flex-1">
                         <div class="eyebrow" style="color:#D9B45F">Money Mind · Ledger · Live</div>
                         <h1 id="header-company-name" class="text-lg sm:text-xl font-extrabold tracking-tight" style="color:#F7F4EE">Horizon Trading & Supplies Co.</h1>
@@ -265,22 +265,22 @@
     </main>
 
     <footer id="dash-footer" class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pb-6">
-        <p class="mm-dash-foot"><svg class="mm-mark mm-mark-sm" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#0E5B45"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#B98A2F"/></svg><span>Money Mind — read-only dashboard.</span></p>
+        <p class="mm-dash-foot"><svg class="mm-mark mm-mark-sm" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#1D4E6B"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#A63D2A"/></svg><span>Money Mind — read-only dashboard.</span></p>
     </footer>
 
     <!-- Shown when the QR link is missing, tampered with, or past its
          30-minute validity. No dashboard data is rendered in this state. -->
     <div id="expired-screen" class="hidden fixed inset-0 items-center justify-center p-4">
         <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-8 border border-stone-200 text-center">
-            <div class="mm-expired-mark"><svg class="mm-mark mm-mark-lg" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#0E5B45"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#B98A2F"/></svg></div>
+            <div class="mm-expired-mark"><svg class="mm-mark mm-mark-lg" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#1D4E6B"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#A63D2A"/></svg></div>
             <div class="eyebrow" style="margin-bottom:6px">Money Mind · Ledger</div>
             <h2 class="text-xl font-extrabold text-stone-800 mb-2">This QR code has expired</h2>
             <p class="text-sm text-stone-600 leading-relaxed">Dashboard access from a QR code lasts 30 minutes. Please ask for a new QR code to view the live dashboard.</p>
         </div>
     </div>
 
-    <script defer src="dashboard.js?v=20261231d"></script>
-    <script defer src="assets/motion.js?v=20261231d"></script>
-<script defer src="mm-cloud.js?v=20261231d" data-edition="multi"></script>
+    <script defer src="dashboard.js?v=20261231f"></script>
+    <script defer src="assets/motion.js?v=20261231f"></script>
+<script defer src="mm-cloud.js?v=20261231f" data-edition="multi"></script>
 </body>
 </html>

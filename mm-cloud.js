@@ -57,7 +57,17 @@
    exactly that known mismatch, and is marked UNVERIFIED in the
    panel/restore while migration completes. Version transitions are
    exact in rules (invalid old -> 1, float old -> floor+1, int old
-   -> old+1, cap 1e9) so no jump can brick the books. */
+   -> old+1, cap 1e9) so no jump can brick the books.
+   Cycle-7: validator captures accounts/entries presence BEFORE
+   substituting [] for the accountsEmpty/entriesEmpty flag, so a
+   valid empty journal/chart is never counted as a coercion (app.js
+   + dashboard.js, identical). A persisted quarantine hold left by
+   that false coercion auto-clears on enter/adopt ONLY when provably
+   phantom: every accumulated backup node re-validates dropped=0
+   with raw records identical to canonical, no incomplete-backup
+   flag, newest backup matches the current cloud books, the cloud
+   doc itself re-validates clean, and no other live tab could be
+   quarantining real records concurrently. Backup is kept. */
 (function () {
   const ED = document.currentScript.dataset.edition === 'company' ? 'company' : 'multi';
   /* ===== CONFIG — Money Mind v3 Firebase project (money-mind-v3).
@@ -176,8 +186,11 @@
   // explicitly acknowledges — the sanitized state must never silently
   // overwrite the cloud copy that still contains those records.
   function updateQuarantineBtn() {
+    const held = quarantineHeld();
     const b = $('mm-quar');
-    if (b) b.classList.toggle('hidden', !quarantineHeld());
+    if (b) b.classList.toggle('hidden', !held);
+    const badge = $('nav-profile-badge');
+    if (badge) badge.classList.toggle('hidden', !held);
   }
   // Cycle-2: the hold is persisted per edition+uid and read live, so it
   // is shared across tabs and survives reload — a second tab (or a
@@ -221,7 +234,7 @@
   function holdToast() {
     if (Date.now() - lastHoldToast < 10000) return;
     lastHoldToast = Date.now();
-    toast('Cloud saving is paused by the quarantine hold. Review the quarantined records (Quarantine button, bottom-right) to export/acknowledge before any save can overwrite them.', 'error',
+    toast('Cloud saving and QR are paused by the quarantine hold. Export the quarantine backup first (Quarantine button on the Profile page) \u2014 never acknowledge without exporting, or the next save can permanently overwrite those records.', 'error',
       { label: 'Review', onClick: () => window.mmReviewQuarantine() });
   }
   function holdQuarantine(raw, dropped, source, errors) {
@@ -250,7 +263,7 @@
     updateQuarantineBtn();
     toast(dropped + ' invalid record(s) were quarantined (' + source + ').' +
       mmQuarantineReason(errors) +
-      ' Cloud saving is paused so they are not permanently deleted. Export the backup or acknowledge to resume saving.' +
+      ' Cloud saving is paused so they are not permanently deleted. Export the quarantine backup first (Quarantine button on the Profile page) \u2014 do NOT acknowledge without exporting.' +
       (backupTooLarge
         ? ' WARNING: the quarantine backup was TOO LARGE to store on this device' +
           (hadPrevious ? ' (the earlier backup was kept; these newest records are not in it)' : ' (no local backup of these records exists)') +
@@ -264,7 +277,7 @@
       if (!raw) { toast('No quarantine backup on this device.', 'info'); return false; }
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([raw], { type: 'application/json' }));
-      a.download = 'money-mind-quarantine-backup.json';
+      a.download = 'money-mind-quarantine-backup-' + new Date().toISOString().replace(/[:.]/g, '-') + '.json';
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
       return true;
@@ -275,27 +288,112 @@
     const incompleteWarn = incomplete
       ? '\n\nWARNING: some quarantined records were NOT backed up on this device (' +
         (incomplete.source || 'quarantine') + ', ' + (incomplete.dropped || '?') +
-        ' record(s) — the backup was too large or storage was blocked). ' +
+        ' record(s) \u2014 the backup was too large or storage was blocked). ' +
         'Exporting below exports only what WAS stored; the rest exist only in the cloud copy until the next save overwrites it.'
       : '';
-    if (confirm('Quarantined records are preserved in a local backup and cloud saving is paused.' +
-        incompleteWarn +
-        '\n\nOK = Export the backup file now.\nCancel = Choose whether to acknowledge and resume saving.')) {
-      if (!window.mmExportQuarantine() && incomplete)
-        toast('There is no stored quarantine backup to export, and some quarantined records were NOT backed up. Do NOT acknowledge until the cloud copy is safely exported elsewhere.', 'error');
+    let storedRaw = null;
+    try { storedRaw = enteredUid && localStorage.getItem(quarantineKeyFor(enteredUid)); } catch (e) {}
+    if (!storedRaw) {
+      // No exportable backup on this device: acknowledging is blocked
+      // unless the user attests the cloud copy was exported elsewhere.
+      // Never acknowledge without an export.
+      if (!incomplete) {
+        toast('No quarantine backup is stored on this device, so there is nothing to export here and acknowledging is blocked. Do not log out or clear site data; screenshot this and ask for help before acknowledging.', 'error');
+        return;
+      }
+      if (!confirm('Quarantined records were NOT backed up on this device, so there is nothing to export here.' + incompleteWarn +
+          '\n\nAcknowledging without an export would permanently lose them on the next save, so it is blocked.' +
+          '\n\nOK = I have ALREADY exported the cloud copy elsewhere and saved that file; continue.' +
+          '\nCancel = Keep saving paused (recommended). Do not log out or clear site data.')) return;
+      if (!confirm('FINAL WARNING: you are attesting the cloud copy is safely exported elsewhere.' +
+          '\n\nOK = Acknowledge and resume saving; the next save overwrites the cloud books.' +
+          '\nCancel = Keep saving paused.')) return;
+      setQuarantineIncomplete(null);
+      setQuarantineHold(false);
+      toast('Quarantine acknowledged after external-export attestation. Cloud saving resumed.', 'info');
+      if (typeof window.pushToCloud === 'function') window.pushToCloud();
       return;
     }
-    if (confirm('Acknowledge the quarantine and resume cloud saving?\n\nThe next save will overwrite the cloud books with the cleaned books (quarantined records stay only in the local backup). Cancel keeps saving paused.' + incompleteWarn)) {
-      // Extra explicit confirm when records are NOT backed up: this
-      // acknowledge permanently loses them on the next save.
-      if (incomplete && !confirm('FINAL WARNING: quarantined records were NOT backed up anywhere on this device.\n\nOK = Acknowledge anyway — the next save will PERMANENTLY overwrite those records in the cloud and they will be lost.\nCancel = Keep saving paused and export the cloud copy elsewhere first.'))
-        return;
-      setQuarantineIncomplete(null);
-      setQuarantineHold(false); // clears the shared/persisted hold for every tab
-      toast('Quarantine acknowledged. Cloud saving resumed; local backup kept on this device.', 'info');
-      if (typeof window.pushToCloud === 'function') window.pushToCloud();
+    // Step 1: export is the only way forward; Cancel keeps the hold.
+    if (!confirm('Quarantined records are preserved in a local backup and cloud saving + QR are paused.' +
+        incompleteWarn +
+        '\n\nStep 1 of 3 \u2014 export first. Never acknowledge without exporting: the next save after acknowledging permanently overwrites the quarantined records in the cloud.' +
+        '\n\nOK = Export the backup file now (money-mind-quarantine-backup-....json).' +
+        '\nCancel = Keep saving paused. Do not log out or clear site data before exporting.')) return;
+    if (!window.mmExportQuarantine()) {
+      toast('Quarantine export failed, so acknowledging stays blocked. Keep saving paused and try exporting again via the Quarantine button.', 'error');
+      return;
     }
+    // Step 2: the browser cannot prove the download saved; require the
+    // user to confirm the file is actually on disk before Step 3.
+    if (!confirm('Step 2 of 3 \u2014 check the download.' +
+        '\n\nOK = The money-mind-quarantine-backup-....json file downloaded and I can see it in my downloads/files.' +
+        '\nCancel = I cannot see it / it did not save \u2014 keep saving paused and export again.')) return;
+    // Step 3: acknowledge only now, after export + attestation.
+    if (!confirm('Step 3 of 3 \u2014 acknowledge the quarantine and resume cloud saving?' +
+        '\n\nThe next save will overwrite the cloud books with the cleaned books (quarantined records stay only in the exported backup file and the local backup).' +
+        incompleteWarn +
+        '\n\nOK = Acknowledge and resume saving.\nCancel = Keep saving paused.')) return;
+    if (incomplete && !confirm('FINAL WARNING: some quarantined records were NOT backed up on this device, so the exported file does not contain them.' +
+        '\n\nOK only if you have ALSO exported the cloud copy elsewhere and saved it \u2014 acknowledging now permanently overwrites those records in the cloud.' +
+        '\nCancel = Keep saving paused and export the cloud copy elsewhere first.')) return;
+    setQuarantineIncomplete(null);
+    setQuarantineHold(false); // clears the shared/persisted hold for every tab
+    toast('Quarantine acknowledged after export. Cloud saving resumed; local backup kept on this device.', 'info');
+    if (typeof window.pushToCloud === 'function') window.pushToCloud();
   };
+  // Cycle-7: another live tab could quarantine REAL records while
+  // this tab decides the hold is phantom, so auto-clear defers
+  // while any other tab for this edition+uid has a recent presence
+  // heartbeat (10 min, background-tab timer throttling included).
+  // Closing the other tab and refreshing then clears it.
+  function hasOtherLiveTab(uid) {
+    try {
+      const prefix = 'mm_tab' + sufFor(uid) + '@';
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k || !k.startsWith(prefix)) continue;
+        const tab = k.slice(prefix.length);
+        if (!tab || tab === me) continue;
+        const t = Number(localStorage.getItem(k));
+        if (t > 0 && Date.now() - t < 600000) return true;
+      }
+    } catch (e) { return true; } // storage unreadable: fail closed
+    return false;
+  }
+  // Auto-clear a PROVABLY phantom persisted quarantine hold (the old
+  // entriesEmpty ordering bug) so the user never has to acknowledge
+  // a false alarm — acknowledging a real quarantine permanently
+  // overwrites those records on the next save, so it must never be
+  // the recovery path for a bug. The proof itself is
+  // mmPhantomQuarantineDecision (pure, below); here we gate on live
+  // tabs and re-read storage immediately before clearing. The
+  // backup is KEPT (export/audit), and a real quarantine
+  // accumulated later still holds. snap = current cloud doc.
+  function tryAutoClearPhantomQuarantine(snap) {
+    if (isDash || !enteredUid || !snap || !quarantineHeld()) return false;
+    if (quarantineIncomplete()) return false;
+    let backupRaw = null;
+    try { backupRaw = localStorage.getItem(quarantineKeyFor(enteredUid)); }
+    catch (e) { return false; }
+    const decision = mmPhantomQuarantineDecision(backupRaw, null, snap,
+      { validateBook, canonicalDoc, fpHash, bizTypes: BIZ_TYPES });
+    if (!decision.clear) return false;
+    if (hasOtherLiveTab(enteredUid)) {
+      toast('A false quarantine hold was found, but another Money Mind tab is open on this device, so cloud saving stays paused for now. Close the other tab and refresh to clear it automatically \u2014 do not acknowledge it.', 'info');
+      return false;
+    }
+    try {
+      // Nothing may have changed under us: same backup, still no
+      // incomplete flag, still no other live tab.
+      if (localStorage.getItem(quarantineKeyFor(enteredUid)) !== backupRaw) return false;
+      if (quarantineIncomplete()) return false;
+      if (hasOtherLiveTab(enteredUid)) return false;
+    } catch (e) { return false; }
+    setQuarantineHold(false); // clears the shared/persisted hold for every tab
+    toast('That quarantine was a false alarm from an old bug: your books re-check clean and match the cloud copy, so cloud saving has resumed automatically. The quarantine backup is kept on this device.', 'info');
+    return true;
+  }
   // Raw local doc (no sanitization) from globals.
   const rawDoc = () => JSON.parse(JSON.stringify({ businessType, companyInfo, accounts, entries,
     books: (typeof booksByType !== 'undefined' ? booksByType : {}),
@@ -559,6 +657,7 @@
     return p;
   };
   function mirrorFailed(e) {
+    window.mmQrLastError = (e && e.code ? '[' + e.code + '] ' : '') + ((e && e.message) || e || 'unknown error');
     console.error('Money Mind QR mirror failed', e);
     if (mirrorFailing) return;
     mirrorFailing = true;
@@ -597,7 +696,7 @@
   let qrChain = Promise.resolve();
   if (typeof encodeQrSnapshot === 'function') window.encodeQrSnapshot = () => {
     const run = async () => {
-      if (quarantineHeld()) { holdToast(); return ''; } // no QR of sanitized books while held
+      if (quarantineHeld()) { window.mmQrLastError = 'Quarantine hold is pausing cloud saving, so the QR live view cannot be created until it is reviewed (Quarantine button on the Profile page). Export the quarantine backup first \u2014 do not acknowledge it without exporting.'; holdToast(); return ''; } // no QR of sanitized books while held
       // Reuse the live token: reopening the dialog / editing / typing in
       // the URL field updates the SAME shared node, scanned phones stay.
       if (token && Date.now() < tokenExp) {
@@ -653,9 +752,9 @@
 
   function login() {
     const co = ED === 'company';
-    view(`<div class="mm-auth-split"><aside class="mm-auth-aside mm-ruled-dark"><svg class="mm-mark mm-mark-lg" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#0E5B45"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#B98A2F"/></svg><div class="mm-auth-word">Money Mind</div><div class="mm-auth-est">Ledger · Est. 2026</div><p class="mm-auth-line">Every debit has its credit.<br>Every book, balanced.</p><div class="mm-auth-folio">Dr&nbsp;&nbsp;·&nbsp;&nbsp;Cr</div></aside>
+    view(`<div class="mm-auth-split"><aside class="mm-auth-aside mm-ruled-dark"><svg class="mm-mark mm-mark-lg" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#1D4E6B"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#A63D2A"/></svg><div class="mm-auth-word">Money Mind</div><div class="mm-auth-est">Ledger · Est. 2026</div><p class="mm-auth-line">Every debit has its credit.<br>Every book, balanced.</p><div class="mm-auth-folio">Dr&nbsp;&nbsp;·&nbsp;&nbsp;Cr</div></aside>
     <form id="mm-f" class="mm-auth-card space-y-3">
-      <div class="mm-auth-lockup"><svg class="mm-mark" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#0E5B45"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#B98A2F"/></svg><div><div class="mm-auth-lockup-word">Money Mind</div><div class="eyebrow">Ledger · Est. 2026</div></div></div>
+      <div class="mm-auth-lockup"><svg class="mm-mark" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#1D4E6B"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#A63D2A"/></svg><div><div class="mm-auth-lockup-word">Money Mind</div><div class="eyebrow">Ledger · Est. 2026</div></div></div>
       <h2 class="mm-auth-title">${co ? 'Company workspace' : 'Welcome back'}</h2>
       <p class="mm-auth-sub">${co ? 'Staff login only. New staff need the admin invite code.' : 'Sign in to your private books.'}</p>
       <input id="mm-e" type="email" required autocomplete="email" placeholder="Email" class="${inp}">
@@ -951,6 +1050,199 @@
     });
     return out.slice(0, 20);
   };
+
+  // Cycle-7 phantom-quarantine decision (pure; deps injected so
+  // simulations extract it): a persisted hold may auto-clear ONLY
+  // when it is provably a false alarm. Every node in the
+  // accumulated backup chain must re-validate with the fixed
+  // validator at dropped=0 AND its raw records must equal the
+  // canonical records exactly (no extra fields the allowlist would
+  // silently strip, no rewritten values), there must be no
+  // incomplete-backup flag, the newest backup's books must match
+  // the current cloud books, and the cloud doc itself must
+  // re-validate clean. Sources that were never pure validator
+  // drops (empty/invalid cloud books, damaged local cache) and any
+  // malformed chain leave the hold untouched.
+  const mmPhantomQuarantineDecision = (backupRaw, incomplete, snap, deps) => {
+    const no = reason => ({ clear: false, reason });
+    try {
+      if (incomplete) return no('incomplete-backup flag present');
+      if (!deps || typeof deps.validateBook !== 'function' ||
+          typeof deps.canonicalDoc !== 'function' || typeof deps.fpHash !== 'function' ||
+          !Array.isArray(deps.bizTypes)) return no('validator unavailable');
+      const plain = v => !!v && typeof v === 'object' && !Array.isArray(v);
+      const keysWithin = (obj, allowed) => Object.keys(obj).every(k => allowed.includes(k));
+      const canonJson = v => JSON.stringify((function sort(x) {
+        if (Array.isArray(x)) return x.map(sort);
+        if (plain(x)) return Object.keys(x).sort()
+          .reduce((o, k) => { if (x[k] !== undefined) o[k] = sort(x[k]); return o; }, {});
+        return x;
+      })(v));
+      // One raw book: fixed-validator dropped=0, non-empty chart,
+      // raw records identical to canonical. Defaults the validator
+      // fills without counting (missing note/tagline/debit/credit/
+      // description) are normalized; anything else rewritten fails.
+      const checkBook = raw => {
+        if (!plain(raw) || !keysWithin(raw,
+          ['companyInfo', 'accounts', 'accountsEmpty', 'entries', 'entriesEmpty'])) return null;
+        if ((raw.accountsEmpty !== undefined && typeof raw.accountsEmpty !== 'boolean') ||
+            (raw.entriesEmpty !== undefined && typeof raw.entriesEmpty !== 'boolean')) return null;
+        const r = deps.validateBook(raw);
+        if (!r || !r.book || r.dropped !== 0) return null;
+        const book = r.book;
+        if (!Array.isArray(book.accounts) || !book.accounts.length) return null;
+        const ci = raw.companyInfo;
+        if (ci !== undefined && (!plain(ci) || !keysWithin(ci, ['name', 'tagline']))) return null;
+        const rawCi = { name: (ci && ci.name !== undefined) ? ci.name : '',
+          tagline: (ci && ci.tagline !== undefined) ? ci.tagline : '' };
+        if (canonJson(rawCi) !== canonJson(book.companyInfo)) return null;
+        const normAccounts = raw.accountsEmpty === true ? [] : raw.accounts;
+        if (!Array.isArray(normAccounts) || normAccounts.length !== book.accounts.length) return null;
+        for (let i = 0; i < normAccounts.length; i++) {
+          const a = normAccounts[i];
+          if (!plain(a) || !keysWithin(a,
+            ['code', 'name', 'category', 'subCategory', 'normalBalance', 'statement', 'openingBalance']))
+            return null;
+          if (canonJson(a) !== canonJson(book.accounts[i])) return null;
+        }
+        const normEntries = raw.entriesEmpty === true ? [] : raw.entries;
+        if (!Array.isArray(normEntries) || !Array.isArray(book.entries) ||
+            normEntries.length !== book.entries.length) return null;
+        for (let i = 0; i < normEntries.length; i++) {
+          const en = normEntries[i];
+          if (!plain(en) || !keysWithin(en, ['id', 'date', 'description', 'lines']) ||
+              !Array.isArray(en.lines)) return null;
+          const lines = en.lines.map(l => (plain(l) &&
+            keysWithin(l, ['accountCode', 'debit', 'credit', 'note']))
+            ? { accountCode: l.accountCode,
+                debit: (l.debit === undefined || l.debit === null || l.debit === '') ? 0 : l.debit,
+                credit: (l.credit === undefined || l.credit === null || l.credit === '') ? 0 : l.credit,
+                note: l.note !== undefined ? l.note : '' }
+            : null);
+          if (lines.includes(null)) return null;
+          const normEn = { id: en.id, date: en.date,
+            description: en.description !== undefined ? en.description : '', lines };
+          if (canonJson(normEn) !== canonJson(book.entries[i])) return null;
+        }
+        return book;
+      };
+      // Full cloud doc (adopt shape): replicate adopt's dropped
+      // accounting incl. the empty guards (every book non-empty),
+      // plus the canonicalDoc cross-check.
+      const checkDoc = raw => {
+        if (!plain(raw) || !keysWithin(raw,
+          ['businessType', 'companyInfo', 'accounts', 'accountsEmpty', 'entries',
+           'entriesEmpty', 'books', 'by', 'device', 'version', 'versionKey', 'fp', 'updatedAt']))
+          return null;
+        if (!deps.bizTypes.includes(raw.businessType)) return null;
+        const current = checkBook({ companyInfo: raw.companyInfo, accounts: raw.accounts,
+          accountsEmpty: raw.accountsEmpty, entries: raw.entries, entriesEmpty: raw.entriesEmpty });
+        if (!current) return null;
+        if (raw.books !== undefined && !plain(raw.books)) return null;
+        const books = {};
+        for (const k of Object.keys(raw.books || {})) {
+          if (!deps.bizTypes.includes(k)) return null;
+          const b = checkBook(raw.books[k]);
+          if (!b) return null;
+          if (k === raw.businessType && canonJson(b) !== canonJson(current)) return null;
+          books[k] = b;
+        }
+        const canon = deps.canonicalDoc(raw);
+        if (!canon || canon.dropped !== 0 || (canon.badTypes && canon.badTypes.length)) return null;
+        return { current, books, fp: deps.fpHash(raw) };
+      };
+      if (!plain(snap)) return no('no current cloud doc to match');
+      const snapChecked = checkDoc(snap);
+      if (!snapChecked) return no('current cloud doc does not re-validate clean');
+      if (typeof backupRaw !== 'string' || !backupRaw || backupRaw.length >= 2000000)
+        return no('quarantine backup missing or oversized');
+      let node;
+      try { node = JSON.parse(backupRaw); }
+      catch (e) { return no('quarantine backup is not valid JSON'); }
+      // Per-source proof. Returns {phantom, matches} or null:
+      // phantom = this node's records re-validate clean and raw
+      // equals canonical; matches = its books are exactly the
+      // current cloud books (required of the newest node only).
+      const checkNode = (source, raw) => {
+        if (source === 'cloud books') {
+          const c = checkDoc(raw);
+          return c ? { phantom: true, matches: c.fp === snapChecked.fp } : null;
+        }
+        if (source === 'local cache') {
+          if (!plain(raw) || !keysWithin(raw, ['company', 'accounts', 'entries', 'books']))
+            return null;
+          const parse = v => {
+            if (typeof v !== 'string') return undefined;
+            try { return JSON.parse(v); } catch (e) { return undefined; }
+          };
+          const company = parse(raw.company), accounts = parse(raw.accounts),
+            entries = parse(raw.entries), booksRaw = parse(raw.books);
+          if (!plain(company) || !Array.isArray(accounts) ||
+              !Array.isArray(entries) || !plain(booksRaw)) return null;
+          const current = checkBook({ companyInfo: company, accounts, entries });
+          if (!current) return null;
+          for (const k of Object.keys(booksRaw)) {
+            if (!deps.bizTypes.includes(k)) return null;
+            const b = checkBook(booksRaw[k]);
+            if (!b) return null;
+            if (k === snap.businessType && canonJson(b) !== canonJson(current)) return null;
+          }
+          const c = checkDoc({ businessType: snap.businessType, companyInfo: company,
+            accounts, entries, books: booksRaw });
+          return c ? { phantom: true, matches: c.fp === snapChecked.fp } : null;
+        }
+        if (source === 'type-switch books') {
+          const b = checkBook(raw);
+          if (!b) return null;
+          const candidates = [snapChecked.current, ...Object.values(snapChecked.books)];
+          return { phantom: true,
+            matches: candidates.some(c => canonJson(c) === canonJson(b)) };
+        }
+        const damaged = /^damaged ((?:trading|service|manufacturing)(?:\/(?:trading|service|manufacturing))*) books$/
+          .exec(source);
+        if (damaged) {
+          if (!plain(raw)) return null;
+          const named = damaged[1].split('/');
+          if (!named.every(k => Object.prototype.hasOwnProperty.call(raw, k))) return null;
+          let matches = true;
+          for (const k of Object.keys(raw)) {
+            if (!deps.bizTypes.includes(k)) return null;
+            const b = checkBook(raw[k]);
+            if (!b) return null; // still damaged/empty: real hold
+            const cloudBook = k === snap.businessType ? snapChecked.current : snapChecked.books[k];
+            if (!cloudBook || canonJson(cloudBook) !== canonJson(b)) matches = false;
+          }
+          return { phantom: true, matches };
+        }
+        return null; // empty/invalid cloud books, damaged local cache, unknown
+      };
+      let depth = 0, nodes = 0, newest = true;
+      while (node) {
+        if (++depth > 50) return no('quarantine backup chain too deep');
+        if (!plain(node) || !keysWithin(node, ['at', 'source', 'dropped', 'raw', 'previous']))
+          return no('quarantine backup node malformed');
+        if (typeof node.at !== 'number' || !isFinite(node.at) ||
+            typeof node.source !== 'string' || !node.source ||
+            typeof node.dropped !== 'number' || !isFinite(node.dropped) || node.dropped <= 0 ||
+            !plain(node.raw)) return no('quarantine backup node malformed');
+        const checked = checkNode(node.source, node.raw);
+        if (!checked || !checked.phantom)
+          return no('quarantined records still invalid (' + node.source + ')');
+        if (newest && !checked.matches)
+          return no('newest quarantine backup does not match current cloud books');
+        newest = false;
+        nodes++;
+        node = node.previous === undefined ? null : node.previous;
+        if (node !== null && !plain(node)) return no('quarantine backup chain malformed');
+      }
+      if (!nodes) return no('quarantine backup empty');
+      return { clear: true, nodes,
+        reason: 'provably phantom quarantine (' + nodes +
+          ' backup node(s) re-validate clean, newest matches cloud books)' };
+    } catch (e) {
+      return no('phantom check failed: ' + ((e && e.message) || e));
+    }
+  };
   // MM-PURE-END
   function setAuditAction(action) {
     auditAction = action || 'save';
@@ -1100,7 +1392,7 @@
         }
       } catch (e) {}
       return fail('slot ' + key + ' is squatted/forged/unreadable — ' + check.problems.join('; ') +
-        '. Admin/owner: History button (bottom-right) to clear + re-snapshot, or export + allow next save. Members: ask the admin.');
+        '. Admin/owner: History button (Profile page) to clear + re-snapshot, or export + allow next save. Members: ask the admin.');
     }
     const want = { history: hist, historyMeta: meta, audit };
     // Write only missing parts. History is readable by every member
@@ -1232,7 +1524,7 @@
       setAuditAction('restore');
       persistDirty();
       if (quarantineHeld()) {
-        toast('Snapshot v' + version + ' restored locally, but it contained quarantined records: cloud saving is held until you export/acknowledge via the Quarantine button.', 'error');
+        toast('Snapshot v' + version + ' restored locally, but it contained quarantined records: cloud saving is held \u2014 export the quarantine backup first via the Quarantine button (Profile page); do NOT acknowledge without exporting.', 'error');
         return;
       }
       toast('Snapshot v' + version + ' restored locally — saving it as a new version…', 'info');
@@ -1557,6 +1849,147 @@
     }
   }
 
+
+  /* ===== Profile & Security page =====
+     Account controls live on the Profile tab, not in a floating bar.
+     Password/email/delete all require reauthentication with the
+     current password; email change uses verifyBeforeUpdateEmail so
+     the address only changes after the new inbox proves control.
+     Account deletion deletes the private database subtree FIRST
+     (rules allow it only with a fresh auth_time, i.e. just
+     reauthenticated) and only then deletes the Auth user; if the
+     data delete is denied, nothing is deleted and the error shows.
+     A company admin cannot delete: the workspace admin seat has no
+     transfer yet, and deleting the admin Auth user would brick the
+     workspace for every member. */
+  function profileMsg(id, text, ok) {
+    const el = $(id); if (!el) return;
+    el.textContent = text || '';
+    el.className = 'mm-profile-msg ' + (ok ? 'ok' : 'err');
+  }
+  function authErrText(e) {
+    const map = {
+      'auth/wrong-password': 'Current password is wrong.',
+      'auth/invalid-credential': 'Current password is wrong.',
+      'auth/weak-password': 'New password is too weak — use at least 8 characters.',
+      'auth/email-already-in-use': 'That email already has a Money Mind account.',
+      'auth/invalid-email': 'That email address is not valid.',
+      'auth/requires-recent-login': 'For security, sign out and back in, then try again.',
+      'auth/too-many-requests': 'Too many attempts — wait a bit, then try again.',
+      'auth/network-request-failed': 'Network problem — check your connection and try again.',
+      'auth/user-mismatch': 'Signed-in account changed — reload and try again.'
+    };
+    return (map[e && e.code] || ((e && e.code ? '[' + e.code + '] ' : '') + ((e && e.message) || e)));
+  }
+  async function reauth(u, password) {
+    const cred = firebase.auth.EmailAuthProvider.credential(u.email, password);
+    await u.reauthenticateWithCredential(cred);
+    await u.getIdToken(true); // fresh auth_time + email_verified claims for rules
+  }
+  function wireProfile(u, role) {
+    const set = (id, v) => { const el = $(id); if (el) el.textContent = v; };
+    set('mm-profile-email', u.email || '');
+    set('mm-profile-email-2', u.email || '');
+    set('mm-profile-verified', u.emailVerified ? 'Yes' : 'No');
+    set('mm-profile-role', (ED === 'company' ? 'Company workspace' : 'Private books') + (role ? ' · ' + role : ''));
+    const md = u.metadata || {};
+    set('mm-profile-created', md.creationTime ? new Date(md.creationTime).toLocaleString() : '—');
+    set('mm-profile-last', md.lastSignInTime ? new Date(md.lastSignInTime).toLocaleString() : '—');
+    // Keep the company member record email in sync after an email
+    // change (rules allow only this exact self-update).
+    if (ED === 'company') {
+      db.ref('company/members/' + u.uid + '/email').once('value')
+        .then(s => { if (s.val() && s.val() !== u.email) return db.ref('company/members/' + u.uid + '/email').set(u.email); })
+        .catch(() => {});
+    }
+    const pwForm = $('mm-pw-form');
+    if (pwForm && !pwForm.dataset.wired) {
+      pwForm.dataset.wired = '1';
+      pwForm.onsubmit = async ev => {
+        ev.preventDefault();
+        const cur = $('mm-pw-current').value, nw = $('mm-pw-new').value, cf = $('mm-pw-confirm').value;
+        if (nw.length < 8) return profileMsg('mm-pw-msg', 'New password must be at least 8 characters.');
+        if (nw !== cf) return profileMsg('mm-pw-msg', 'New passwords do not match.');
+        if (nw === cur) return profileMsg('mm-pw-msg', 'New password must differ from the current one.');
+        const btn = pwForm.querySelector('button[type=submit]'); btn.disabled = true;
+        try {
+          await reauth(u, cur);
+          await u.updatePassword(nw);
+          pwForm.reset();
+          profileMsg('mm-pw-msg', 'Password changed. Other devices may need to sign in again.', true);
+          toast('Password changed.', 'info');
+        } catch (e) { profileMsg('mm-pw-msg', authErrText(e)); }
+        btn.disabled = false;
+      };
+      $('mm-pw-reset').onclick = () => auth.sendPasswordResetEmail(u.email)
+        .then(() => profileMsg('mm-pw-msg', 'Reset link sent to ' + u.email + ' — check your email.', true))
+        .catch(e => profileMsg('mm-pw-msg', authErrText(e)));
+    }
+    const emForm = $('mm-em-form');
+    if (emForm && !emForm.dataset.wired) {
+      emForm.dataset.wired = '1';
+      emForm.onsubmit = async ev => {
+        ev.preventDefault();
+        const cur = $('mm-em-current').value;
+        const nw = $('mm-em-new').value.trim().toLowerCase();
+        if (!nw || nw === (u.email || '').toLowerCase())
+          return profileMsg('mm-em-msg', 'Enter a different new email address.');
+        const btn = emForm.querySelector('button[type=submit]'); btn.disabled = true;
+        try {
+          await reauth(u, cur);
+          await u.verifyBeforeUpdateEmail(nw);
+          emForm.reset();
+          profileMsg('mm-em-msg', 'Verification link sent to ' + nw + '. Your email changes only after you click that link; then sign in with the new address. Your books stay with this account.', true);
+        } catch (e) { profileMsg('mm-em-msg', authErrText(e)); }
+        btn.disabled = false;
+      };
+    }
+    const delBtn = $('mm-del-btn');
+    if (role === 'admin') {
+      set('mm-delete-note', 'You are the company workspace admin, so this account cannot be deleted here: deleting it would lock every member out of the shared books, and admin transfer does not exist yet. Ask the deployment administrator to transfer or close the workspace first. Your password and email can still be changed above.');
+      if (delBtn) { delBtn.disabled = true; delBtn.textContent = 'Admin account — deletion blocked'; }
+      ['mm-del-current', 'mm-del-type'].forEach(id => { const el = $(id); if (el) el.disabled = true; });
+    } else if (delBtn && !delBtn.dataset.wired) {
+      delBtn.dataset.wired = '1';
+      if (ED === 'company')
+        set('mm-delete-note', 'Deleting removes your sign-in account, your private books and your company membership. The shared company books stay for the other members. Company audit records naming your account may remain in the workspace audit log. Export anything you need first.');
+      delBtn.onclick = async () => {
+        const cur = $('mm-del-current').value;
+        if (!cur) return profileMsg('mm-del-msg', 'Enter your current password.');
+        if ($('mm-del-type').value.trim() !== 'DELETE')
+          return profileMsg('mm-del-msg', 'Type DELETE exactly to confirm.');
+        if (quarantineHeld())
+          return profileMsg('mm-del-msg', 'Quarantine hold is on. Export the quarantine backup first (Profile page) and resolve it before deleting — deletion would destroy the only copy of those records.');
+        if (isDirty() || pendingRemote || snoozedVersion !== null)
+          return profileMsg('mm-del-msg', 'You have unsaved changes. Let them save (or export a backup) before deleting the account.');
+        if (otherLiveDirty(u.uid).length)
+          return profileMsg('mm-del-msg', 'Another Money Mind tab has unsaved changes. Close it or let it save first.');
+        if (!confirm('Delete your Money Mind account permanently?\n\nYour private books, history and audit records will be deleted from the database, then your sign-in account is deleted. This cannot be undone.')) return;
+        delBtn.disabled = true; delBtn.textContent = 'Deleting…';
+        try {
+          await reauth(u, cur);
+          await window.mmRevokeShared(); // QR link dies first
+          if (ED === 'company') {
+            // Leave the workspace; shared books remain for members.
+            await db.ref('company/members/' + u.uid).remove();
+          }
+          // Private subtree (books + history + audit) in one delete.
+          // Rules require fresh reauthentication for this.
+          await db.ref('users/' + u.uid).remove();
+          const gone = await db.ref('users/' + u.uid).once('value').catch(() => null);
+          if (gone && gone.exists()) throw new Error('Private data still exists after delete — account NOT deleted. Contact the administrator.');
+          await u.delete();
+          wipe();
+          alert('Your Money Mind account and private data have been deleted.');
+          location.reload();
+        } catch (e) {
+          delBtn.disabled = false; delBtn.textContent = 'Delete my account permanently';
+          profileMsg('mm-del-msg', 'Deletion stopped: ' + authErrText(e) + ' If your data was already removed but the account remains, sign in and retry, or contact the administrator.');
+        }
+      };
+    }
+  }
+
   function bar(u, role) {
     const old = $('mm-userbar'); if (old) old.remove(); // retry after failed enter must not stack bars
     const oldPanel = $('mm-members'); if (oldPanel) oldPanel.remove();
@@ -1564,9 +1997,11 @@
     myRole = role || ''; window.mmRole = myRole;
     const b = document.createElement('div');
     b.id = 'mm-userbar'; b.className = 'no-print';
-    b.innerHTML = '<span></span><button id="mm-code" class="hidden" title="Click to copy the invite code"></button><button id="mm-copy" class="hidden" title="Copy invite code">Copy</button><button id="mm-new" class="hidden" title="Generate a new invite code" aria-label="Generate a new invite code">&#8635;</button><button id="mm-members-btn" class="hidden" title="View and remove company members">Members</button><button id="mm-history-btn" class="hidden" title="Backup snapshots, restore and audit log">History</button><button id="mm-quar" class="hidden" title="Review quarantined records">Quarantine</button><button id="mm-out">Log out</button>';
+    b.innerHTML = '<span></span><button id="mm-code" class="hidden" title="Click to copy the invite code"></button><button id="mm-copy" class="hidden" title="Copy invite code">Copy</button><button id="mm-new" class="hidden" title="Generate a new invite code" aria-label="Generate a new invite code">&#8635;</button><button id="mm-members-btn" class="hidden" title="View and remove company members">Members</button><button id="mm-history-btn" class="hidden" title="Backup snapshots, restore and audit log">History</button><button id="mm-quar" class="hidden" title="Quarantine hold: export the backup first \u2014 never acknowledge without exporting">Quarantine: export backup</button><button id="mm-out">Log out</button>';
     b.firstChild.textContent = u.email + (role ? ' \u00b7 ' + role : '');
-    document.body.appendChild(b);
+    const mount = $('mm-profile-controls');
+    (mount || document.body).appendChild(b);
+    wireProfile(u, role);
     $('mm-quar').onclick = () => window.mmReviewQuarantine();
     updateQuarantineBtn();
     if (canRestore()) $('mm-history-btn').classList.remove('hidden');
@@ -1582,6 +2017,10 @@
           // Flush with a timeout escape: an offline transaction must
           // never hang logout forever with no way out.
           await Promise.race([flushPush(), new Promise(r => setTimeout(r, 5000))]);
+        }
+        if (window.mmQuarantineHold &&
+            !confirm('Quarantine hold is on and logging out DELETES the local quarantine backup on this device. Export it first (Quarantine: export backup button on the Profile page) \u2014 never acknowledge without exporting.\n\nOK = I have already exported and saved the backup file; log out anyway.\nCancel = Stay logged in and export first.')) {
+          outBtn.disabled = false; return;
         }
         if (window.mmDirty || pendingRemote || snoozedVersion !== null || window.mmQuarantineHold) {
           if (!confirm('You have changes that are NOT saved to the cloud yet (save failed, offline, conflict unresolved, or quarantine paused saving).\n\nOK = Log out anyway and DISCARD those unsaved changes.\nCancel = Stay logged in and resolve the save first.')) {
@@ -1691,10 +2130,10 @@
               if (r.stage === 'rotate')
                 toast('Invite rotation FAILED (' + ((r.error && r.error.message) || r.error) + '), so the member was NOT removed and the old code still works. Fix the connection and retry.', 'error');
               else if (r.stage === 'remove')
-                toast('Invite code WAS rotated (share the new code, bottom-right), but removing the member FAILED (' +
+                toast('Invite code WAS rotated (share the new code from the Profile page), but removing the member FAILED (' +
                   ((r.error && r.error.message) || r.error) + ') — they are STILL a member with access. Retry removal.', 'error');
               else
-                toast('Member removed; invite code was rotated first and any company QR link they created stops working immediately. Share the new code (bottom-right) with staff who still need to join.' +
+                toast('Member removed; invite code was rotated first and any company QR link they created stops working immediately. Share the new code (Profile page) with staff who still need to join.' +
                   (r.audited ? '' : ' WARNING: the member-remove audit record failed to write.') +
                   (r.rotateAudited ? '' : ' The invite-rotate audit record also failed to write.'),
                   r.audited && r.rotateAudited ? 'info' : 'error');
@@ -1809,9 +2248,9 @@
       hpTripped('invite', u);
       throw new Error('Invalid invite code.');
     }
-    if (!c) throw new Error('This company workspace already exists — its admin account was created earlier, so a new account joins as staff and needs the invite code. Sign in with the original admin email to see the code (bottom-right), or enter the invite code here to join with this account.');
+    if (!c) throw new Error('This company workspace already exists — its admin account was created earlier, so a new account joins as staff and needs the invite code. Sign in with the original admin email to see the code (Profile page), or enter the invite code here to join with this account.');
     try { await mem.set({ role: 'member', email: u.email, code: c, at: SV() }); }
-    catch (e) { throw new Error('Invalid or expired invite code. Invite codes expire 7 days after the admin issues them — ask the admin to rotate the code (bottom-right) and send you the fresh one.'); }
+    catch (e) { throw new Error('Invalid or expired invite code. Invite codes expire 7 days after the admin issues them — ask the admin to rotate the code (Profile page) and send you the fresh one.'); }
     return 'member';
   }
 
@@ -1930,7 +2369,7 @@
       holdQuarantine(d, Math.max(dropped, 1), 'invalid cloud books', errors);
       toast('The saved books were invalid and were NOT loaded (' + dropped +
         ' bad record(s) quarantined).' + mmQuarantineReason(errors) +
-        ' Your current books were kept and cloud saving is held until you export/acknowledge.', 'error');
+        ' Your current books were kept and cloud saving is held \u2014 export the quarantine backup first (Quarantine button on the Profile page); do NOT acknowledge without exporting.', 'error');
       return false;
     }
     // Empty-book guard: a doc with no accounts AND no entries never wipes
@@ -1944,7 +2383,7 @@
       errors.push('books: empty (no accounts and no entries)');
       holdQuarantine(d, Math.max(dropped, 1), 'empty cloud books', errors);
       toast('The saved books were empty and were NOT loaded.' + mmQuarantineReason(errors) +
-        ' Your current books were kept and cloud saving is held until you export/acknowledge.', 'error');
+        ' Your current books were kept and cloud saving is held \u2014 export the quarantine backup first (Quarantine button on the Profile page); do NOT acknowledge without exporting.', 'error');
       return false;
     }
     let newBooks = null;
@@ -2069,6 +2508,7 @@
     // Rebuild journal account dropdowns for the adopted chart of accounts.
     if (typeof window.mmRebuildJournal === 'function') window.mmRebuildJournal();
     else if (typeof initJournalFormLines === 'function') initJournalFormLines();
+    tryAutoClearPhantomQuarantine(d); // provably-phantom hold only; else stays
     mirror();
     return true;
   }
@@ -2137,14 +2577,23 @@
         { label: 'Resolve', onClick: () => { snoozedVersion = null; queueConflict(remote); } });
       return 'kept';
     }
+    if (quarantineHeld()) {
+      // Force-overwrite used to acknowledge the quarantine as a side
+      // effect; that could permanently lose quarantined records with
+      // no export. Block it: export/review first, then resolve.
+      pendingRemote = remote;
+      snoozedVersion = verOf(remote);
+      consumedGen = requestGen;
+      toast('Force-overwrite is blocked while the quarantine hold is on. Export the quarantine backup first (Quarantine button on the Profile page) and review it \u2014 never acknowledge without exporting. Your changes stay on this device, unsaved.', 'error',
+        { label: 'Review', onClick: () => window.mmReviewQuarantine() });
+      return 'kept';
+    }
     const incomplete = quarantineIncomplete();
     const force = confirm('Force overwrite?\n\n' +
       'OK = Overwrite the newer saved version with your local books. Their changes will be lost.' +
-      (quarantineHeld() ? ' This also acknowledges the quarantine hold: quarantined records will remain only in the local backup.' : '') +
       (incomplete ? '\n\nWARNING: some quarantined records were NOT backed up on this device — force-overwriting will PERMANENTLY lose them.' : '') + '\n' +
       'Cancel = Keep both for now: your changes stay on this device, unsaved, until you resolve this.');
     if (force) {
-      if (quarantineHeld()) { setQuarantineIncomplete(null); setQuarantineHold(false); } // force-overwrite explicitly acknowledges (shared hold cleared)
       setAuditAction('force-overwrite');
       snoozedVersion = null;
       setBase(verOf(remote), remote.updatedAt || 0, remote.by || '');
@@ -2206,7 +2655,7 @@
       // Fail closed: without reading the current cloud doc we cannot
       // verify its backup slot, so we must not overwrite it.
       window.mmDirty = true;
-      toast('Cloud saving is paused: the current cloud books/backup slot could not be read, so overwriting them cannot be verified safe. Check your connection and try again; if it persists, the admin checks History (bottom-right). Your changes are kept on this device, unsaved.', 'error');
+      toast('Cloud saving is paused: the current cloud books/backup slot could not be read, so overwriting them cannot be verified safe. Check your connection and try again; if it persists, the admin checks History (Profile page). Your changes are kept on this device, unsaved.', 'error');
       return 'snapshot-held';
     }
     if (base < 1000000000 && nextMeta && (!cloudDoc || verOf(cloudDoc) === base)) {
@@ -2214,7 +2663,7 @@
       toast('Cloud saving is blocked by a poisoned snapshot slot ' + mmKeyForVersion(base + 1) +
         ' (stored version ' + nextMeta.version + ', author ' + (nextMeta.by || '?') +
         ', snapshotBy ' + (nextMeta.snapshotBy || '?') +
-        '). The admin must clear it: History button (bottom-right) → Clear slot. Your changes are kept on this device, unsaved.', 'error');
+        '). The admin must clear it: History button (Profile page) → Clear slot. Your changes are kept on this device, unsaved.', 'error');
       return 'snapshot-held';
     }
     // Verify the CURRENT slot's history CONTENT fingerprint before
@@ -2238,8 +2687,8 @@
         toast('Cloud saving is paused: the backup snapshot of version ' + base +
           ' has not landed or does not verify against the current books, so overwriting it could lose that version. ' +
           (mmCanSnapshotSlot(cur && cur.uid, cloudDoc.by, canRestore())
-            ? 'Check your connection and try again; if it persists, clear + re-snapshot the slot or export + allow via the History button (bottom-right).'
-            : 'Only that version\'s author or the admin can snapshot it — ask the author to sign in and save, or the admin to use History (bottom-right) → Clear + re-snapshot / Export + allow.') +
+            ? 'Check your connection and try again; if it persists, clear + re-snapshot the slot or export + allow via the History button (Profile page).'
+            : 'Only that version\'s author or the admin can snapshot it — ask the author to sign in and save, or the admin to use History (Profile page) → Clear + re-snapshot / Export + allow.') +
           ' Your changes are kept on this device, unsaved.' +
           (lastSnapshotError ? ' Detail: ' + lastSnapshotError : ''), 'error');
         return 'snapshot-held';
@@ -2313,8 +2762,8 @@
             toast('Cloud saving is paused: the backup snapshot of version ' + base +
               ' could not be written, so overwriting it could lose that version. ' +
               (heldDoc && !mmCanSnapshotSlot(cur.uid, heldDoc.by, canRestore())
-                ? 'Only that version\'s author or the admin can snapshot it — ask the author to sign in and save, or the admin to use History (bottom-right) → Clear + re-snapshot.'
-                : 'Check your connection and try again; if it persists, the admin clears + re-snapshots the slot via the History button (bottom-right).') +
+                ? 'Only that version\'s author or the admin can snapshot it — ask the author to sign in and save, or the admin to use History (Profile page) → Clear + re-snapshot.'
+                : 'Check your connection and try again; if it persists, the admin clears + re-snapshots the slot via the History button (Profile page).') +
               ' Your changes are kept on this device, unsaved.', 'error');
             return 'snapshot-held';
           }
@@ -2323,7 +2772,7 @@
           await new Promise(r => setTimeout(r, 1100));
           return attemptPush(depth, true);
         } catch (e2) {
-          saveFailed(e2, 'Your email shows verified, but the database token may still be stale, or the previous version\'s backup/audit slot is incomplete: wait a moment and make any small edit to save again; if it keeps failing, sign out and back in, or ask the admin to check History (bottom-right).');
+          saveFailed(e2, 'Your email shows verified, but the database token may still be stale, or the previous version\'s backup/audit slot is incomplete: wait a moment and make any small edit to save again; if it keeps failing, sign out and back in, or ask the admin to check History (Profile page).');
           return 'failed';
         }
       }
@@ -2503,7 +2952,7 @@
         setQuarantineHold(true);
         toast('WARNING: quarantined records from ' + (incomplete.source || 'an earlier session') +
           ' were NOT backed up on this device (' + (incomplete.dropped || '?') +
-          ' record(s)). Cloud saving stays paused — export the cloud copy elsewhere, then review via the Quarantine button (bottom-right) before acknowledging.',
+          ' record(s)). Cloud saving stays paused — export the cloud copy elsewhere, then review via the Quarantine button (Profile page) before acknowledging.',
           'error', { label: 'Review', onClick: () => window.mmReviewQuarantine() });
       }
     }
@@ -2651,6 +3100,10 @@
     refreshAllViews();
     $('qr-url-input').value = getDefaultDashboardUrl();
     applyReadOnlyDashboardMode();
+    // Provably-phantom persisted hold (old entriesEmpty bug) clears
+    // itself against the cloud doc just read; a real quarantine,
+    // incomplete backup, or mismatched books leave it held.
+    if (snap && !snapUnknown) tryAutoClearPhantomQuarantine(snap);
     if ((!snap && !snapUnknown) || localNewer) saveSystemData(); // push local edits that never reached the cloud (refresh/airplane mid-save)
 
     // Live updates from the same account on another device, or colleagues.
@@ -2712,9 +3165,9 @@
     console.error('Money Mind enter failed', e);
     failedUid = u.uid;
     enteredUid = null;
-    view(`<div class="mm-auth-split"><aside class="mm-auth-aside mm-ruled-dark"><svg class="mm-mark mm-mark-lg" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#0E5B45"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#B98A2F"/></svg><div class="mm-auth-word">Money Mind</div><div class="mm-auth-est">Ledger \u00b7 Est. 2026</div><p class="mm-auth-line">Every debit has its credit.<br>Every book, balanced.</p><div class="mm-auth-folio">Dr&nbsp;&nbsp;\u00b7&nbsp;&nbsp;Cr</div></aside>
+    view(`<div class="mm-auth-split"><aside class="mm-auth-aside mm-ruled-dark"><svg class="mm-mark mm-mark-lg" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#1D4E6B"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#A63D2A"/></svg><div class="mm-auth-word">Money Mind</div><div class="mm-auth-est">Ledger \u00b7 Est. 2026</div><p class="mm-auth-line">Every debit has its credit.<br>Every book, balanced.</p><div class="mm-auth-folio">Dr&nbsp;&nbsp;\u00b7&nbsp;&nbsp;Cr</div></aside>
     <div class="mm-auth-card space-y-3">
-      <div class="mm-auth-lockup"><svg class="mm-mark" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#0E5B45"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#B98A2F"/></svg><div><div class="mm-auth-lockup-word">Money Mind</div><div class="eyebrow">Signed in</div></div></div>
+      <div class="mm-auth-lockup"><svg class="mm-mark" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#1D4E6B"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#A63D2A"/></svg><div><div class="mm-auth-lockup-word">Money Mind</div><div class="eyebrow">Signed in</div></div></div>
       <h2 class="mm-auth-title">Couldn't load your books</h2>
       <p class="mm-auth-sub">You are signed in as <b id="mm-ee"></b>, but loading your books failed. You have NOT been signed out and no data was changed. This can happen right after verifying or recreating an account, while the login token still carries old claims. Retry usually fixes it.</p>
       <div id="mm-em" class="text-xs font-bold text-rose-600" role="alert"></div>
@@ -2735,9 +3188,9 @@
   }
 
   function verifyView(u) {
-    view(`<div class="mm-auth-split"><aside class="mm-auth-aside mm-ruled-dark"><svg class="mm-mark mm-mark-lg" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#0E5B45"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#B98A2F"/></svg><div class="mm-auth-word">Money Mind</div><div class="mm-auth-est">Ledger · Est. 2026</div><p class="mm-auth-line">Every debit has its credit.<br>Every book, balanced.</p><div class="mm-auth-folio">Dr&nbsp;&nbsp;·&nbsp;&nbsp;Cr</div></aside>
+    view(`<div class="mm-auth-split"><aside class="mm-auth-aside mm-ruled-dark"><svg class="mm-mark mm-mark-lg" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#1D4E6B"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#A63D2A"/></svg><div class="mm-auth-word">Money Mind</div><div class="mm-auth-est">Ledger · Est. 2026</div><p class="mm-auth-line">Every debit has its credit.<br>Every book, balanced.</p><div class="mm-auth-folio">Dr&nbsp;&nbsp;·&nbsp;&nbsp;Cr</div></aside>
     <div class="mm-auth-card space-y-3">
-      <div class="mm-auth-lockup"><svg class="mm-mark" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#0E5B45"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#B98A2F"/></svg><div><div class="mm-auth-lockup-word">Money Mind</div><div class="eyebrow">One more step</div></div></div>
+      <div class="mm-auth-lockup"><svg class="mm-mark" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#1D4E6B"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#A63D2A"/></svg><div><div class="mm-auth-lockup-word">Money Mind</div><div class="eyebrow">One more step</div></div></div>
       <h2 class="mm-auth-title">Verify your email</h2>
       <p class="mm-auth-sub">We sent a verification link to <b id="mm-ve"></b>. Click it, then come back here. Check spam too.</p>
       <div id="mm-m" class="text-xs font-bold text-rose-600"></div>
@@ -2757,7 +3210,7 @@
       await u.reload();
       if (!u.emailVerified) { msg('Not verified yet - click the link in the email first.'); return; }
       await u.getIdToken(true); // refresh token so the database sees email_verified
-      view('<div class="mm-loading"><svg class="mm-mark mm-mark-pulse" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#0E5B45"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#B98A2F"/></svg><div>Loading your books</div><div class="mm-loading-bar"></div></div>');
+      view('<div class="mm-loading"><svg class="mm-mark mm-mark-pulse" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#1D4E6B"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#A63D2A"/></svg><div>Loading your books</div><div class="mm-loading-bar"></div></div>');
       try { await enter(u); } catch (e) { enterError(u, e); }
     };
   }
@@ -2768,7 +3221,7 @@
     if (failedUid === u.uid) return; // error view is up; token refresh must not loop/overwrite it
     if (enteredUid === u.uid) return; // already in; don't flash loading over the app
     if (!u.emailVerified) { verifyView(u); return; }
-    view('<div class="mm-loading"><svg class="mm-mark mm-mark-pulse" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#0E5B45"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#B98A2F"/></svg><div>Loading your books</div><div class="mm-loading-bar"></div></div>');
+    view('<div class="mm-loading"><svg class="mm-mark mm-mark-pulse" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#1D4E6B"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#A63D2A"/></svg><div>Loading your books</div><div class="mm-loading-bar"></div></div>');
     try { await enter(u); } catch (e) { enterError(u, e); }
   });
 })();

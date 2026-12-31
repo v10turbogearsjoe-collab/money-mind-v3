@@ -148,9 +148,11 @@ main{width:100%;max-width:1280px;margin:0 auto;padding:26px 30px 44px;flex:1}
   position:fixed;left:50%;top:16px;transform:translate(-50%,-80px);z-index:90;
   display:flex;align-items:center;gap:10px;padding:11px 18px;border-radius:99px;
   background:var(--ink);color:#F7F4EE;font-size:13px;font-weight:700;box-shadow:var(--shadow-dock);
-  transition:transform .45s var(--ease-spring);max-width:calc(100vw - 32px);text-align:center;
+  transition:transform .45s var(--ease-spring),opacity .3s ease,visibility .3s;
+  max-width:calc(100vw - 32px);text-align:center;
+  opacity:0;visibility:hidden;pointer-events:none;
 }
-#mm-offline.show{transform:translate(-50%,0)}
+#mm-offline.show{transform:translate(-50%,0);opacity:1;visibility:visible;pointer-events:auto}
 #mm-offline i{color:var(--brass)}
 
 /* ================= Surfaces ================= */
@@ -1227,11 +1229,11 @@ i.fa-file-invoice-dollar,i.fa-building-columns,i.fa-sitemap,i.fa-store,
 i.fa-briefcase,i.fa-industry,i.fa-vault,i.fa-landmark,i.fa-wallet,
 i.fa-sack-dollar,i.fa-hand-holding-dollar,i.fa-building,i.fa-chart-line,
 i.fa-chart-column,i.fa-scale-balanced,i.fa-scale-unbalanced,i.fa-droplet,
-i.fa-percent,i.fa-arrow-trend-up,i.fa-arrow-trend-down,i.fa-qrcode,
+i.fa-percent,i.fa-arrow-trend-up,i.fa-arrow-trend-down,
 i.fa-file-csv,i.fa-print,i.fa-copy,i.fa-download,i.fa-floppy-disk,
 i.fa-rotate-left,i.fa-folder-plus,i.fa-link,i.fa-clock,i.fa-wifi,
 i.fa-ellipsis,i.fa-arrow-up-right-from-square,i.fa-circle-info,
-i.fa-magnifying-glass,i.fa-1,i.fa-2,i.fa-3{display:none!important}
+i.fa-magnifying-glass{display:none!important}
 /* Functional marks, set in the text face like a bookkeeper's pen. */
 i.fa-plus::before,i.fa-circle-plus::before{content:"+"}
 i.fa-circle-minus::before{content:"\2212"}
@@ -1298,3 +1300,269 @@ main{padding-left:76px!important}
     linear-gradient(to right,transparent 0 30px,rgba(198,64,52,.55) 30px 32px,transparent 32px 36px,rgba(198,64,52,.35) 36px 37px,transparent 37px),
     repeating-linear-gradient(to bottom,transparent 0 27px,rgba(70,120,180,.42) 27px 28px)!important;
   background-size:28px 118px,100% 100%,100% 28px!important}}
+
+/* Empty-control repair: QR and step marks are words/glyphs, never blank. */
+i.fa-qrcode{display:inline-block!important;font-size:15px}
+i.fa-qrcode::before{content:"\25A6"}
+i.fa-1::before{content:"1"} i.fa-2::before{content:"2"} i.fa-3::before{content:"3"}
+i.fa-ellipsis::before{content:"\2026"}
+i.fa-wifi::before{content:"Online"}
+i.fa-circle-info::before{content:"i"}
+button[onclick="toggleQrModal(true)"]{min-height:38px}
+button[onclick="toggleQrModal(true)"] span{display:inline!important;font-weight:800}
+.mm-close-x::after{content:"\00d7";font-size:20px;line-height:1}
+
+/* ============================================================
+   MOBILE / OVERFLOW REPAIR (2026-12-31b)
+   Screenshot audit: QR sheet wider than the phone (316px QR box
+   + paddings = 404px min-content, centred so the left edge was
+   cut), topbar actions stacked in three rows with a blank
+   "more" pill, dock labels clipped, notebook gutter misaligned
+   on tablet/visitor pages, glass layer had un-stuck the topbar
+   and un-fixed the menu/userbar (position:relative override).
+   Notebook paper + liquid glass kept; no numbered markers, no
+   decorative outlines, no generic icons (QR glyph + word stays).
+   ============================================================ */
+html,body{overflow-x:clip;max-width:100%}
+img,canvas,svg,video{max-width:100%}
+.mm-main-col,main,.mm-panel,.mm-bento>*,#kpi-grid>*,#ratios-grid>*,
+.mm-topbar-inner>div,.mm-top-actions,.mm-tl-item>div,.mm-entry-head>div{min-width:0}
+.overflow-x-auto{max-width:100%}
+
+/* Glass surfaces keep their real positioning */
+.mm-topbar{position:sticky;top:14px;z-index:40}
+#mm-glass-menu{position:fixed;z-index:70}
+#mm-userbar{position:fixed;z-index:65;max-width:calc(100vw - 24px);flex-wrap:wrap;justify-content:flex-end}
+#mm-userbar>*{min-width:0}
+
+/* Empty-control repair: words, not blank pills or double marks */
+#mm-more-btn::after{content:"More";font-size:12.5px;font-weight:800}
+#mm-more-btn i{display:none!important}
+.mm-close-x::after{content:none!important}
+i.fa-wifi,i.fa-circle-info,i.fa-1,i.fa-2,i.fa-3{display:none!important}
+#journal-lines-body td:last-child button::after{content:" Remove";font-size:12px;font-weight:700}
+
+/* Notebook gutter follows the actual shell */
+body:has(.mm-sidebar)::before{left:calc(240px + 46px)}
+body:has(.mm-sidebar)::after{left:calc(240px + 14px)}
+body:not(:has(.mm-sidebar))::before{left:46px}
+body:not(:has(.mm-sidebar))::after{left:14px}
+@media(min-width:701px) and (max-width:1100px){
+  body:has(.mm-sidebar)::before{left:calc(232px + 46px)}
+  body:has(.mm-sidebar)::after{left:calc(232px + 14px)}
+  main{padding-left:76px!important}
+  .mm-view-sub{display:none}
+  .mm-top-actions{flex-wrap:wrap;justify-content:flex-end}
+  .mm-top-actions .mm-btn{padding:9px 12px}
+}
+
+/* ---- Modals: sheet never wider/taller than the phone ---- */
+#qr-modal,#confirm-modal{padding:16px!important}
+#qr-modal>div,#confirm-modal>div{
+  width:100%;max-width:min(28rem,calc(100vw - 32px))!important;
+  max-height:calc(100dvh - 32px);overflow-y:auto;overscroll-behavior:contain;
+  background:var(--surface)!important}
+#qrcode-canvas-container{min-width:0!important;min-height:0!important;width:100%}
+#qrcode-canvas-container canvas,#qrcode-canvas-container img{
+  width:min(248px,62vw)!important;height:auto!important;aspect-ratio:1}
+#qr-modal input{min-width:0}
+@media(max-width:700px){
+  #qr-modal,#confirm-modal{align-items:flex-end!important;padding:0!important}
+  #qr-modal>div,#confirm-modal>div{
+    max-width:100vw!important;max-height:94dvh;padding:18px 16px calc(16px + env(safe-area-inset-bottom))!important;
+    border-radius:18px 18px 0 0!important}
+  #qr-modal p{font-size:12px;line-height:1.5;margin-bottom:12px}
+  #qr-modal .border-dashed{padding:12px!important;margin-bottom:12px}
+  #qrcode-canvas-container{padding:10px!important}
+  #qrcode-canvas-container canvas,#qrcode-canvas-container img{width:min(232px,58vw)!important}
+  #confirm-modal>div .flex{flex-wrap:wrap}
+}
+
+/* ---- Visitor segment + dashboard header fit the phone ---- */
+.mm-seg-visitor{max-width:100%}
+@media(max-width:700px){
+  .mm-seg-visitor{display:flex;width:100%}
+  .mm-seg-visitor button{flex:1 1 0;min-width:0;padding:10px 6px;font-size:12px;white-space:normal;line-height:1.2}
+  .mm-dash-header .min-w-\[260px\]{min-width:0!important}
+  .mm-pill{font-size:11px;padding:7px 11px}
+  #expired-screen>div{padding:24px 18px}
+}
+
+/* ---- Phone shell ---- */
+@media(max-width:700px){
+  body::before,body:has(.mm-sidebar)::before,body:not(:has(.mm-sidebar))::before{left:30px}
+  body::after,body:has(.mm-sidebar)::after,body:not(:has(.mm-sidebar))::after{left:4px}
+  main{padding:16px 14px 118px 42px!important}
+  .mm-sidebar header>div{padding:16px 16px 4px!important}
+  .mm-edit-company{width:fit-content}
+  #header-company-name{overflow-wrap:anywhere}
+
+  /* Topbar: title + QR + More, then segment + balance on one row */
+  .mm-topbar{top:10px;margin:10px 12px 0}
+  .mm-topbar-inner{padding:11px 12px;gap:8px}
+  .mm-topbar-inner>div:first-child{order:1;flex:1 1 auto}
+  .mm-top-actions{display:contents}
+  .mm-top-actions [data-mm-action="qr"]{order:2;padding:9px 12px;min-height:38px}
+  .mm-top-actions [data-mm-action="qr"] span{display:none!important}
+  .mm-top-actions [data-mm-action="qr"]::after{content:"QR";font-weight:800}
+  #mm-more-btn{order:3;padding:9px 12px;min-height:38px}
+  .mm-top-actions .mm-seg{order:4;flex:1 1 auto;min-width:0}
+  .mm-seg button{flex:1 1 0;justify-content:center;padding:7px 4px!important;font-size:11px;white-space:nowrap}
+  #global-balance-badge{order:5;flex:0 1 auto;margin:0;padding:8px 10px!important;
+    font-size:10.5px!important;letter-spacing:0;white-space:nowrap;
+    background:var(--pine-soft)!important;color:var(--pine-deep)!important;transform:none}
+  #mm-glass-menu{right:12px;top:calc(10px + 118px);max-width:calc(100vw - 24px)}
+  /* Hidden state must slide DOWN off the bottom edge here: the base
+     translateY(-80px) is a top-hide and left the banner permanently
+     visible on mobile (bottom:92px minus 80px is still on screen). */
+  #mm-offline{top:auto;bottom:calc(92px + env(safe-area-inset-bottom));width:calc(100vw - 24px);transform:translate(-50%,calc(100% + 120px))}
+  #mm-offline.show{transform:translate(-50%,0)}
+  #mm-userbar{bottom:calc(92px + env(safe-area-inset-bottom));right:12px}
+
+  /* Dock: all seven words visible, none clipped */
+  #nav-tabs{overflow-x:visible!important;left:10px;right:10px;padding:6px!important}
+  .tab-btn{flex:1 1 0;min-width:0;padding:8px 2px!important}
+  .tab-btn span{font-size:10px;line-height:1.1;text-align:center;white-space:normal;overflow-wrap:anywhere}
+  #nav-journal-count{top:0;right:2px}
+
+  /* Content blocks stay inside the ruled column */
+  .mm-hero{padding:18px}
+  .mm-hero h2{font-size:29px}
+  .mm-panel-head{padding:14px 16px 8px;flex-wrap:wrap}
+  .mm-panel-head .eyebrow{flex:1 1 100%}
+  #kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .mm-kpi{padding:14px}
+  .mm-kpi-value{font-size:21px}
+  .mm-kpi.kpi-hero .mm-kpi-value{font-size:27px}
+  .mm-kpi-label{font-size:10px;letter-spacing:.07em}
+  #ratios-grid{grid-template-columns:repeat(2,minmax(0,1fr));padding:0 14px 6px!important}
+  .mm-ratio{padding:12px 8px 12px 0}
+  .mm-ratio-value{font-size:23px}
+  .mm-chart-box,.mm-chart-box.tall{height:228px;padding:0 8px 12px}
+  .mm-timeline{padding:4px 14px 12px}
+  .mm-tl-item{grid-template-columns:50px 12px minmax(0,1fr) auto;gap:8px}
+  .mm-tl-title,.mm-tl-sub{overflow-wrap:anywhere}
+  .mm-entry-list,.mm-acc-grid{padding:12px}
+  .mm-entry-head{flex-wrap:wrap;padding:13px 14px}
+  .mm-entry-total{margin-left:0}
+  .mm-entry-lines{padding:6px 14px 11px}
+  .mm-line-row{grid-template-columns:30px minmax(0,1fr) 74px 74px;gap:7px;font-size:12.5px}
+  .mm-line-amt{overflow-wrap:anywhere}
+  .mm-register-foot{gap:14px;padding:13px 16px}
+  .mm-doc-head{padding:20px 14px 14px}
+  .mm-doc-body{padding:4px 12px 20px}
+  .mm-doc td,.mm-doc th{padding-left:8px!important;padding-right:8px!important}
+  table{font-size:12.5px}
+  thead th,tbody td{padding-left:8px!important;padding-right:8px!important}
+  #journal-form{padding:16px!important}
+  .mm-sheet-head{padding:16px}
+  .mm-sheet-head button{flex:1 1 auto}
+  #journal-lines-body .journal-line-row{margin:10px 0}
+  #journal-lines-body td:nth-child(4)::before{content:"Debit";display:block;font-size:11px;font-weight:800;color:var(--ink-3);margin-bottom:4px}
+  #journal-lines-body td:nth-child(5)::before{content:"Credit";display:block;font-size:11px;font-weight:800;color:var(--ink-3);margin-bottom:4px}
+  #submit-entry-btn{width:100%;justify-content:center}
+  #journal-search,#accounts-search{width:100%!important}
+  .mm-panel-head .relative{flex:1 1 160px}
+  .mm-acc-bal{flex-wrap:wrap;font-size:22px}
+  .mm-auth-card{padding:28px 22px}
+  footer{padding:18px 16px 108px 42px!important}
+}
+@media(max-width:380px){
+  main{padding-left:38px!important}
+  .mm-view-title{font-size:18px}
+  #global-balance-badge{font-size:10px!important;padding:7px 8px!important}
+  .mm-seg button{font-size:10.5px}
+  .mm-kpi-value{font-size:19px}
+}
+@media print{
+  #qr-modal,#confirm-modal,#mm-glass-menu,#mm-offline{display:none!important}
+  main{padding-left:0!important}
+}
+
+/* Repair round 2 (same cache bump): word labels must beat the
+   earlier .mm-btn::after{content:none!important} de-slop rule. */
+#mm-more-btn::after{content:"More"!important}
+.mm-top-actions [data-mm-action="qr"]::after{content:"QR"!important;font-weight:800}
+@media(min-width:701px){.mm-top-actions [data-mm-action="qr"]::after{content:none!important}}
+#qr-modal,#confirm-modal{z-index:95}
+.mm-close-x i{font-size:20px;line-height:1}
+@media(max-width:700px){
+  .tab-btn span{font-size:9.5px;letter-spacing:-.01em;overflow-wrap:normal}
+  #qrcode-canvas-container canvas,#qrcode-canvas-container img{width:min(208px,54vw)!important}
+  #qr-modal>div>div:last-child{position:sticky;bottom:-16px;background:var(--surface);
+    padding:10px 0 4px;margin-top:4px}
+  #view-journal .overflow-x-auto{overflow-x:visible}
+  #view-journal table thead{display:none}
+  #view-journal table,#view-journal tbody,#view-journal tfoot{display:block;width:100%}
+  #view-journal tfoot tr{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 4px}
+  #view-journal tfoot td{display:block;padding:0!important;border:0!important}
+  #view-journal tfoot td:first-child{flex:1 1 100%}
+}
+
+/* KPI spans [2,1,2,1,1,1,2,2] left holes in the grid; dense
+   flow fills them on desktop, phone pairs the wide tiles. */
+@media(min-width:701px){#kpi-grid{grid-auto-flow:dense}}
+@media(max-width:700px){
+  .mm-kpi.kpi-wide{grid-column:span 1}
+  .mm-kpi.kpi-wide .mm-kpi-value{font-size:21px}
+  #kpi-grid>.mm-kpi:last-child{grid-column:span 2}
+}
+
+/* Entrance delays must not leave tiles invisible (reduced motion
+   or slow phones); chart legends need room inside the box. */
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-delay:0s!important}}
+@media(max-width:700px){
+  .mm-panel-head>div{flex:1 1 150px}
+  .mm-panel-head .eyebrow{flex:0 1 auto;text-align:right;font-size:10px}
+  .mm-chart-box,.mm-chart-box.tall{height:248px;padding:0 8px 16px}
+}
+
+/* Long view titles must not push More onto the segment row;
+   equation banner text must read on its dark ground. */
+@media(max-width:700px){.mm-view-title{font-size:clamp(16px,5.2vw,20px);white-space:nowrap}}
+#bs-equation-banner .text-pine-700{color:#C9D6CB!important}
+#bs-equation-banner .bg-white{color:var(--ink)}
+#bs-equation-banner i.fa-circle-check{color:#9FD8B4}
+
+/* Profile & Security page (20261231e): controls live on the page,
+   in the notebook language — no floating user bar over the books. */
+.mm-profile-hero-sub{color:#EDE7D8;font-size:14px;margin-top:6px;overflow-wrap:anywhere}
+.mm-profile-panel{padding-bottom:20px}
+.mm-profile-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:0 28px;padding:6px 22px 4px}
+.mm-profile-facts>div{padding:9px 0;border-bottom:1px solid rgba(29,78,107,.14)}
+.mm-profile-facts dt{font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3,#55655C)}
+.mm-profile-facts dd{font-size:14.5px;font-weight:700;color:var(--ink);overflow-wrap:anywhere;margin-top:2px}
+.mm-profile-controls{padding:14px 22px 0}
+#mm-profile-controls #mm-userbar{position:static;max-width:100%;justify-content:flex-start;flex-wrap:wrap;
+  background:var(--pine-ink);color:#F6F1E4;border-radius:10px;padding:10px 12px;box-shadow:none;
+  backdrop-filter:none;-webkit-backdrop-filter:none;display:flex;gap:8px;align-items:center}
+#mm-profile-controls #mm-userbar>span{font-weight:700;font-size:13px;overflow-wrap:anywhere;flex:1 1 200px}
+.mm-profile-note{padding:10px 22px 0;font-size:12.5px;line-height:1.55;color:var(--ink-3,#55655C)}
+.mm-profile-form{padding:8px 22px 0;display:grid;gap:13px;max-width:520px}
+.mm-profile-form label{display:grid;gap:5px;font-size:12.5px;font-weight:800;color:var(--ink)}
+.mm-profile-form input{padding:11px 13px;border:1px solid rgba(29,78,107,.35);border-radius:8px;
+  background:rgba(255,255,255,.72);font-size:15px;font-weight:600;color:var(--ink);min-height:44px}
+.mm-profile-form input:focus{outline:2px solid var(--ledger-blue,#1D4E6B);outline-offset:1px}
+.mm-profile-form input:disabled{opacity:.45}
+.mm-profile-btn{justify-self:start;padding:11px 20px;border:0;border-radius:8px;background:#1D4E6B;color:#F7F4EE;
+  font-weight:800;font-size:14px;cursor:pointer;min-height:44px}
+.mm-profile-btn:disabled{opacity:.5;cursor:not-allowed}
+.mm-profile-link{justify-self:start;background:none;border:0;padding:4px 0;color:#1D4E6B;font-weight:800;
+  font-size:13px;text-decoration:underline;cursor:pointer}
+.mm-profile-msg{font-size:13px;font-weight:700;line-height:1.5;min-height:0}
+.mm-profile-msg.err{color:#A63D2A}
+.mm-profile-msg.ok{color:#1E6449}
+.mm-danger-panel .mm-panel-title{color:#A63D2A}
+.mm-danger-btn{background:#A63D2A}
+.mm-nav-badge{display:inline-flex;align-items:center;justify-content:center;width:17px;height:17px;border-radius:50%;
+  background:#A63D2A;color:#fff;font-size:11px;font-weight:900;margin-left:5px;vertical-align:middle}
+.mm-nav-badge.hidden{display:none!important}
+@media(max-width:700px){
+  .mm-profile-facts,.mm-profile-controls,.mm-profile-form{padding-left:16px;padding-right:16px}
+  .mm-profile-note{padding-left:16px;padding-right:16px}
+  .mm-profile-btn{width:100%}
+  /* Eight dock words: scroll sideways instead of crushing/clipping */
+  #nav-tabs{overflow-x:auto!important;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  #nav-tabs::-webkit-scrollbar{display:none}
+  .tab-btn{flex:0 0 auto;min-width:62px}
+}

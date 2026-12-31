@@ -693,11 +693,11 @@ function loadSystemData() {
         }, Math.max(droppedTotal, 1), loadFailed ? 'damaged local cache' : 'local cache', loadErrors);
     }
     if (loadFailed) {
-        showToast('Saved data on this device was damaged, so the sample books were loaded instead. Nothing was half-loaded, and cloud saving is held until you export/acknowledge the quarantine backup.', 'error');
+        showToast('Saved data on this device was damaged, so the sample books were loaded instead. Nothing was half-loaded, and cloud saving is held \u2014 export the quarantine backup first (Quarantine button, bottom-right); do NOT acknowledge without exporting.', 'error');
     } else if (emptyGuarded) {
-        showToast(`Saved books on this device were empty or invalid and were NOT loaded over your books (${droppedTotal} record(s) quarantined).${mmQuarantineReasonText(loadErrors)} Nothing was overwritten; cloud saving is held until you export/acknowledge.`, 'error');
+        showToast(`Saved books on this device were empty or invalid and were NOT loaded over your books (${droppedTotal} record(s) quarantined).${mmQuarantineReasonText(loadErrors)} Nothing was overwritten; cloud saving is held \u2014 export the quarantine backup first (Quarantine button, bottom-right); do NOT acknowledge without exporting.`, 'error');
     } else if (droppedTotal > 0) {
-        showToast(`Some saved records were invalid and were quarantined (${droppedTotal} dropped/fixed) so they cannot break your books.${mmQuarantineReasonText(loadErrors)} Cloud saving is held until you export/acknowledge.`, 'error');
+        showToast(`Some saved records were invalid and were quarantined (${droppedTotal} dropped/fixed) so they cannot break your books.${mmQuarantineReasonText(loadErrors)} Cloud saving is held \u2014 export the quarantine backup first (Quarantine button, bottom-right); do NOT acknowledge without exporting.`, 'error');
     }
 }
 
@@ -785,7 +785,7 @@ function normalizeBook(book) {
         // pushes the sanitized book over the quarantined records.
         console.warn('Money Mind: quarantined invalid records', validated);
         mmPreserveQuarantine(book, droppedTotal, 'type-switch books', validated.errors);
-        showToast(`Some records in those books were invalid and were quarantined (${droppedTotal} dropped/fixed).${mmQuarantineReasonText(validated.errors)} Cloud saving is held until you export/acknowledge via the Quarantine button.`, 'error');
+        showToast(`Some records in those books were invalid and were quarantined (${droppedTotal} dropped/fixed).${mmQuarantineReasonText(validated.errors)} Cloud saving is held \u2014 export the quarantine backup first via the Quarantine button (bottom-right); do NOT acknowledge without exporting.`, 'error');
     }
     return out;
 }
@@ -1345,7 +1345,7 @@ function renderLedgerView(state = computeAccountingState()) {
     };
 
     if (acc.movements.length === 0) {
-        tbody.innerHTML = `<div class="mm-empty"><div class="mm-empty-mark"><svg class="mm-mark" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#0E5B45"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#B98A2F"/></svg></div><div class="mm-empty-title">No movements in this account</div><p class="mm-empty-sub">Post a journal entry touching this account and it will show here with a running balance.</p><button type="button" onclick="switchTab('journal')" class="mm-empty-btn"><i class="fa-solid fa-plus"></i>Record an entry</button></div>`;
+        tbody.innerHTML = `<div class="mm-empty"><div class="mm-empty-mark"><svg class="mm-mark" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#1D4E6B"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#A63D2A"/></svg></div><div class="mm-empty-title">No movements in this account</div><p class="mm-empty-sub">Post a journal entry touching this account and it will show here with a running balance.</p><button type="button" onclick="switchTab('journal')" class="mm-empty-btn"><i class="fa-solid fa-plus"></i>Record an entry</button></div>`;
         tfoot.innerHTML = '';
     } else {
         tbody.innerHTML = acc.movements.map((mov, i) => `
@@ -1668,7 +1668,7 @@ function renderChartOfAccounts(state = computeAccountingState()) {
     const tbody = document.getElementById('accounts-tbody');
 
     if (list.length === 0) {
-        tbody.innerHTML = `<div class="mm-empty" style="grid-column:1/-1"><div class="mm-empty-mark"><svg class="mm-mark" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#0E5B45"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#B98A2F"/></svg></div><div class="mm-empty-title">No accounts match</div><p class="mm-empty-sub">Try a different code or name, or clear the search.</p></div>`;
+        tbody.innerHTML = `<div class="mm-empty" style="grid-column:1/-1"><div class="mm-empty-mark"><svg class="mm-mark" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#1D4E6B"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#A63D2A"/></svg></div><div class="mm-empty-title">No accounts match</div><p class="mm-empty-sub">Try a different code or name, or clear the search.</p></div>`;
         return;
     }
 
@@ -1899,7 +1899,7 @@ function renderDashboard(state = computeAccountingState()) {
         return `<div class="mm-date-chip"><b>${dt.getDate()}</b><span>${dt.toLocaleDateString('en-US', { month: 'short' })} ${String(dt.getFullYear()).slice(2)}</span></div>`;
     };
     if (recent.length === 0) {
-        recentBody.innerHTML = `<div class="mm-empty"><div class="mm-empty-mark"><svg class="mm-mark" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#0E5B45"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#B98A2F"/></svg></div><div class="mm-empty-title">No entries yet</div><p class="mm-empty-sub">Posted journal entries will appear here, newest first.</p><button type="button" onclick="switchTab('journal')" class="mm-empty-btn"><i class="fa-solid fa-plus"></i>Record your first entry</button></div>`;
+        recentBody.innerHTML = `<div class="mm-empty"><div class="mm-empty-mark"><svg class="mm-mark" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#1D4E6B"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#A63D2A"/></svg></div><div class="mm-empty-title">No entries yet</div><p class="mm-empty-sub">Posted journal entries will appear here, newest first.</p><button type="button" onclick="switchTab('journal')" class="mm-empty-btn"><i class="fa-solid fa-plus"></i>Record your first entry</button></div>`;
     } else {
         recentBody.innerHTML = recent.map((ent, i) => {
             const total = ent.lines.reduce((sum, l) => sum + (Number(l.debit) || 0), 0);
@@ -2507,7 +2507,7 @@ function renderJournalTable(state = computeAccountingState()) {
         return `<div class="mm-date-chip"><b>${dt.getDate()}</b><span>${dt.toLocaleDateString('en-US', { month: 'short' })} ${String(dt.getFullYear()).slice(2)}</span></div>`;
     };
     if (filteredEntries.length === 0) {
-        tbody.innerHTML = `<div class="mm-empty"><div class="mm-empty-mark"><svg class="mm-mark" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#0E5B45"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#B98A2F"/></svg></div><div class="mm-empty-title">Nothing matches that filter</div><p class="mm-empty-sub">Clear the search or account filter to see the full register.</p></div>`;
+        tbody.innerHTML = `<div class="mm-empty"><div class="mm-empty-mark"><svg class="mm-mark" viewBox="0 0 100 100" aria-hidden="true" focusable="false"><rect width="100" height="100" rx="22" fill="#1D4E6B"/><path d="M22 74 V30 L50 56 L78 30 V74" fill="none" stroke="#F7F4EE" stroke-width="9" stroke-linecap="square" stroke-linejoin="miter"/><circle cx="50" cy="24" r="6" fill="#A63D2A"/></svg></div><div class="mm-empty-title">Nothing matches that filter</div><p class="mm-empty-sub">Clear the search or account filter to see the full register.</p></div>`;
     } else {
         tbody.innerHTML = filteredEntries.map((ent, entIdx) => {
             const entLines = Array.isArray(ent.lines) ? ent.lines : [];
@@ -3042,7 +3042,7 @@ async function buildExpiringDashboardUrl() {
     const token = await encodeQrSnapshot();
     if (typeof token !== 'string' || !/^[a-z0-9]+$/i.test(token)) {
         // Live mirror failed (or mm-cloud.js absent): no QR issued.
-        qrLastError = 'QR could not be created — the live view failed to save. Check your connection and reopen this dialog.';
+        qrLastError = 'QR could not be created — the live view failed to save. ' + (window.mmQrLastError || 'Check your connection and reopen this dialog.');
         currentQrUrl = '';
         return '';
     }
@@ -3154,7 +3154,7 @@ async function regenerateQrCodeInner() {
                 text: targetUrl,
                 width: 288,
                 height: 288,
-                colorDark: '#0A2E23',
+                colorDark: '#122A3A',
                 colorLight: '#ffffff',
                 correctLevel: QRCode.CorrectLevel.M
             });
